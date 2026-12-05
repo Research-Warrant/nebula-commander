@@ -19,6 +19,8 @@ services:
       - nebula-commander-data:/var/lib/nebula-commander
       # Optional: mount JWT secret file
       - ${JWT_SECRET_FILE:-/dev/null}:/run/secrets/jwt-secret:ro
+      # Optional: mount OIDC client secret file (pair with NEBULA_COMMANDER_OIDC_CLIENT_SECRET_FILE)
+      - ${OIDC_CLIENT_SECRET_FILE:-/dev/null}:/run/secrets/oidc-secret:ro
     env_file:
       # Backend configuration (database, JWT, OIDC, CORS, debug)
       - env.d/backend

@@ -96,6 +96,12 @@ NEBULA_COMMANDER_OIDC_CLIENT_SECRET=YOUR_KEYCLOAK_CLIENT_SECRET_HERE
 # OIDC Scopes (space-separated)
 NEBULA_COMMANDER_OIDC_SCOPES=openid profile email
 
+# Google example: replace the OIDC values above with
+#   NEBULA_COMMANDER_OIDC_ISSUER_URL=https://accounts.google.com
+#   NEBULA_COMMANDER_OIDC_CLIENT_ID=<client ID>
+#   NEBULA_COMMANDER_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc-secret
+# and set OIDC_CLIENT_SECRET_FILE on the host so compose mounts the secret file.
+
 # Admin role claim/value (optional). Leave unset to use Keycloak's default
 # client-roles shape (resource_access.<client_id>.roles). For other providers,
 # point this at whatever top-level claim your provider emits (e.g. "roles",
