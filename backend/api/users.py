@@ -84,7 +84,7 @@ async def update_my_theme(
 
     db_user = await session.scalar(select(User).where(User.oidc_sub == user.sub))
     if not db_user:
-        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.system_role)
+        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.stored_role)
         session.add(db_user)
         await session.flush()
 
@@ -150,7 +150,7 @@ async def create_my_saved_theme(
 
     db_user = await session.scalar(select(User).where(User.oidc_sub == user.sub))
     if not db_user:
-        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.system_role)
+        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.stored_role)
         session.add(db_user)
         await session.flush()
 

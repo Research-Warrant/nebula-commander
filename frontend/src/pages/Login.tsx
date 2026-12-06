@@ -80,7 +80,9 @@ const Login: React.FC = () => {
             <p className="text-sm">
               {error === 'auth_failed' 
                 ? 'Authentication failed. Please try again.' 
-                : 'An error occurred during login.'}
+                : error === 'domain_not_allowed'
+                  ? 'This account is not allowed to sign in. Use your organization account.'
+                  : 'An error occurred during login.'}
             </p>
           </div>
         )}
