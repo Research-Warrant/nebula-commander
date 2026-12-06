@@ -109,6 +109,29 @@ NEBULA_COMMANDER_OIDC_SCOPES=openid profile email
 # NEBULA_COMMANDER_OIDC_ADMIN_ROLE_CLAIM=roles
 # NEBULA_COMMANDER_OIDC_ADMIN_ROLE_VALUE=system-admin
 
+# Google Workspace only (optional, comma-separated). Sign-in requires
+# email_verified=true and an `hd` claim in this list, so personal Gmail accounts
+# never pass. Applies to the login callback and to raw IdP tokens sent as Bearer.
+# NEBULA_COMMANDER_OIDC_ALLOWED_DOMAINS=example.com
+
+# Verified emails that are system-admin (optional, comma-separated), for providers
+# without a roles claim. The role is re-checked on every request: removing an
+# email (and restarting) takes effect without waiting for the session to expire.
+# NEBULA_COMMANDER_OIDC_ADMIN_EMAILS=alice@example.com,bob@example.com
+
+# Also honor promotions/demotions made on the Users page (re-checked per request).
+# Older versions stored the provider's admin claim in that column, so on an
+# existing install review users' roles before turning this on.
+# NEBULA_COMMANDER_OIDC_ADMIN_FROM_DB=true
+
+# Step-up reauth. Defaults (prompt=login) suit Keycloak. Google ignores prompt=login
+# and max_age, so require a recent auth_time instead; enable "Session age claims" in
+# Google Auth Platform > Advanced Settings or Google omits it and step-up always fails.
+# NEBULA_COMMANDER_OIDC_REAUTH_PROMPT=select_account
+# NEBULA_COMMANDER_OIDC_REAUTH_MAX_AGE=0
+# NEBULA_COMMANDER_OIDC_REAUTH_REQUEST_AUTH_TIME_CLAIM=true
+# NEBULA_COMMANDER_OIDC_REAUTH_MAX_AUTH_AGE_SECONDS=600
+
 # =============================================================================
 # CORS Configuration
 # =============================================================================

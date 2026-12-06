@@ -1,8 +1,8 @@
 """Auth API: login and dev token for development."""
-import base64
 import json
 import logging
 import secrets
+import time
 from datetime import datetime, timedelta
 from typing import Optional
 from urllib.parse import urlencode, urlparse
@@ -15,13 +15,21 @@ from pydantic import BaseModel
 
 from ..config import settings
 from ..auth import mfa
-from ..auth.oidc import get_current_user_optional, require_user, UserInfo
+from ..auth import oidc as oidc_auth
+from ..auth.oidc import (
+    UserInfo,
+    get_current_user_optional,
+    identity_rejection,
+    is_true_claim,
+    require_user,
+    resolve_system_role,
+)
 from ..auth.reauth import create_reauth_challenge, mark_reauth_completed, create_reauth_token
 from ..database import get_session
 from ..models.db import AuthExchangeCode, User
 from ..services import instance_identity
 from ..services.audit import get_client_ip, log_audit
-from jose import jwt
+from jose import JWTError, jwk, jwt
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -298,7 +306,12 @@ async def login(request: Request):
         raise HTTPException(status_code=500, detail="OAuth client not initialized")
     
     redirect_uri = settings.oidc_redirect_uri or request.url_for('callback')
-    return await client.authorize_redirect(request, redirect_uri)
+    extra = {}
+    if len(settings.oidc_allowed_domains) == 1:
+        # Google preselects an account from this domain. A UX hint only: the
+        # callback enforces the allowlist.
+        extra["hd"] = settings.oidc_allowed_domains[0]
+    return await client.authorize_redirect(request, redirect_uri, **extra)
 
 
 @router.get("/oidc-status")
@@ -353,41 +366,65 @@ async def callback(request: Request, session: AsyncSession = Depends(get_session
                 # Fetch from userinfo endpoint
                 user_info = await client.userinfo(token=token)
         
+        oidc_sub = user_info.get("sub")
+        email = user_info.get("email") or user_info.get("preferred_username") or "unknown"
+
+        # Domain allowlist (Google Workspace `hd`), before any user row is created.
+        rejection = identity_rejection(user_info)
+        if rejection:
+            await log_audit(
+                session,
+                "auth_login_rejected",
+                result="failure",
+                actor_identifier=email,
+                details={"reason": rejection, "hd": user_info.get("hd")},
+                client_ip=client_ip,
+            )
+            await session.commit()
+            return RedirectResponse(url=f"{get_safe_redirect_url(request)}/login?error=domain_not_allowed")
+
         # Map to system role (only system-admin is elevated; network ownership is per-network in backend)
-        system_role = "user"  # default
+        idp_role = "user"  # from the provider's claims only
         if settings.oidc_admin_role_claim:
             # Provider-agnostic: a single top-level claim configured for this provider.
             claim_value = user_info.get(settings.oidc_admin_role_claim)
             if isinstance(claim_value, str):
                 claim_value = [claim_value]
             if isinstance(claim_value, list) and settings.oidc_admin_role_value in claim_value:
-                system_role = "system-admin"
+                idp_role = "system-admin"
         else:
             # Default: Keycloak's client-roles protocol mapper shape.
             resource_access = user_info.get("resource_access", {})
             client_roles = resource_access.get(settings.oidc_client_id, {}).get("roles", [])
             if settings.oidc_admin_role_value in client_roles:
-                system_role = "system-admin"
-        
-        claims = {
-            "sub": user_info.get("sub"),
-            "email": user_info.get("email"),
-            "name": user_info.get("name", user_info.get("preferred_username")),
-            "role": system_role,  # Legacy field for backward compatibility
-            "system_role": system_role,
-        }
+                idp_role = "system-admin"
 
         # Get or create user and log login success
-        oidc_sub = user_info.get("sub")
-        email = user_info.get("email") or user_info.get("preferred_username") or "unknown"
         user_result = await session.execute(select(User).where(User.oidc_sub == oidc_sub))
         db_user = user_result.scalar_one_or_none()
         if not db_user:
             db_user = await _claim_imported_user(session, user_info, oidc_sub, client_ip)
         if not db_user:
-            db_user = User(oidc_sub=oidc_sub, email=email, system_role=system_role)
+            # Stored as "user": the DB role is only for promotions from the Users page.
+            # Admin from oidc_admin_emails or the provider claim is re-checked on every
+            # request/login, so storing it here would outlive its removal.
+            db_user = User(oidc_sub=oidc_sub, email=email, system_role="user")
             session.add(db_user)
             await session.flush()
+
+        system_role = resolve_system_role(
+            user_info.get("email"), user_info.get("email_verified"), idp_role, db_user.system_role
+        )
+        claims = {
+            "sub": oidc_sub,
+            "email": user_info.get("email"),
+            "email_verified": is_true_claim(user_info.get("email_verified")),
+            "hd": user_info.get("hd"),
+            "name": user_info.get("name", user_info.get("preferred_username")),
+            "role": system_role,  # Legacy field for backward compatibility
+            "system_role": system_role,
+            "idp_role": idp_role,
+        }
         await log_audit(
             session,
             "auth_login_success",
@@ -498,20 +535,28 @@ async def create_reauth(
     
     reauth_redirect_uri = _get_reauth_redirect_uri(request)
 
-    # Use the discovered authorization endpoint with prompt=login; challenge is
-    # passed as state (not in redirect_uri).
+    # Use the discovered authorization endpoint with the configured prompt (login by
+    # default); challenge is passed as state (not in redirect_uri).
     metadata = await _get_discovery_metadata()
     authorization_endpoint = metadata.get("authorization_endpoint")
     if not authorization_endpoint:
         raise HTTPException(status_code=500, detail="OIDC provider metadata missing authorization_endpoint")
-    auth_params = urlencode({
+    params = {
         'client_id': settings.oidc_client_id,
         'redirect_uri': reauth_redirect_uri,
         'response_type': 'code',
         'scope': settings.oidc_scopes,
-        'prompt': 'login',  # Force reauthentication
         'state': challenge,
-    })
+    }
+    if settings.oidc_reauth_prompt:
+        params['prompt'] = settings.oidc_reauth_prompt
+    if settings.oidc_reauth_max_age is not None:
+        params['max_age'] = str(settings.oidc_reauth_max_age)
+    if settings.oidc_reauth_request_auth_time_claim:
+        params['claims'] = json.dumps({"id_token": {"auth_time": {"essential": True}}}, separators=(",", ":"))
+    if len(settings.oidc_allowed_domains) == 1:
+        params['hd'] = settings.oidc_allowed_domains[0]
+    auth_params = urlencode(params)
     reauth_url = f"{authorization_endpoint}?{auth_params}"
     
     return ReauthChallengeResponse(
@@ -528,6 +573,41 @@ def _get_reauth_redirect_uri(request: Request) -> str:
             + "/api/auth/reauth/callback"
         )
     return str(request.url_for("reauth_callback"))
+
+
+def _verify_id_token(id_token: str, access_token: Optional[str]) -> Optional[dict]:
+    """Claims of an ID token signed by the provider (JWKS) for our client, or None."""
+    key_data = oidc_auth._get_signing_key_from_jwks(id_token, settings.oidc_issuer_url)
+    if not key_data:
+        logger.warning("Reauth id_token has no matching key in the provider's JWKS")
+        return None
+    try:
+        return jwt.decode(
+            id_token,
+            jwk.construct(key_data),
+            algorithms=["RS256", "RS384", "RS512"],
+            audience=settings.oidc_client_id,
+            access_token=access_token,  # checks at_hash when present
+            options={"verify_aud": bool(settings.oidc_client_id)},
+        )
+    except JWTError as e:
+        logger.warning("Reauth id_token failed verification: %s", e)
+        return None
+
+
+def _reauth_expects_auth_time() -> bool:
+    return settings.oidc_reauth_max_age is not None or settings.oidc_reauth_request_auth_time_claim
+
+
+def _stale_auth_reason(id_claims: Optional[dict]) -> Optional[str]:
+    """Why the provider sign-in behind this reauth is not recent enough, or None."""
+    auth_time = (id_claims or {}).get("auth_time")
+    if not isinstance(auth_time, (int, float)):
+        return "missing_auth_time"
+    age = time.time() - auth_time
+    if age > settings.oidc_reauth_max_auth_age_seconds:
+        return f"auth_time_too_old ({int(age)}s)"
+    return None
 
 
 @router.get("/reauth/callback")
@@ -581,19 +661,34 @@ async def reauth_callback(request: Request, session: AsyncSession = Depends(get_
         frontend_url = get_safe_redirect_url(request)
         return RedirectResponse(url=f"{frontend_url}/reauth/complete?error=reauth_failed")
 
-    # Get user sub from id_token (decode payload only; we only need sub to tie to challenge)
+    # Get user sub from the id_token, verified against the provider's JWKS.
     user_sub = None
+    id_claims = None
     id_token = token_data.get("id_token")
     if id_token:
-        try:
-            parts = id_token.split(".")
-            if len(parts) >= 2:
-                payload_b64 = parts[1]
-                payload_b64 += "=" * (4 - len(payload_b64) % 4)
-                payload = json.loads(base64.urlsafe_b64decode(payload_b64))
-                user_sub = payload.get("sub")
-        except Exception as e:
-            logger.debug("Failed to decode id_token payload during reauth: %s", e)
+        id_claims = _verify_id_token(id_token, token_data.get("access_token"))
+        if id_claims is None:
+            frontend_url = get_safe_redirect_url(request)
+            return RedirectResponse(url=f"{frontend_url}/reauth/complete?error=reauth_failed")
+        user_sub = id_claims.get("sub")
+
+    # The provider may not force a fresh login (Google ignores prompt=login and
+    # max_age), so when auth_time is expected, require a recent provider sign-in.
+    if _reauth_expects_auth_time():
+        stale = _stale_auth_reason(id_claims)
+        if stale:
+            await log_audit(
+                session,
+                "auth_reauth_rejected",
+                result="failure",
+                actor_identifier=(id_claims or {}).get("email") or user_sub or "unknown",
+                details={"reason": stale},
+                client_ip=get_client_ip(request),
+            )
+            await session.commit()
+            frontend_url = get_safe_redirect_url(request)
+            return RedirectResponse(url=f"{frontend_url}/reauth/complete?error=reauth_stale")
+
     if not user_sub and token_data.get("access_token"):
         # Fallback: userinfo endpoint
         client = get_oauth_client()

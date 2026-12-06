@@ -148,7 +148,7 @@ async def list_networks(
     
     if not db_user:
         # Create user record if it doesn't exist
-        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.system_role)
+        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.stored_role)
         session.add(db_user)
         await session.flush()
         await session.refresh(db_user)
@@ -234,7 +234,7 @@ async def create_network(
     db_user = user_result.scalar_one_or_none()
     
     if not db_user:
-        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.system_role)
+        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.stored_role)
         session.add(db_user)
         await session.flush()
         await session.refresh(db_user)
@@ -338,7 +338,7 @@ async def get_network(
     db_user = user_result.scalar_one_or_none()
     
     if not db_user:
-        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.system_role)
+        db_user = User(oidc_sub=user.sub, email=user.email, system_role=user.stored_role)
         session.add(db_user)
         await session.flush()
         await session.refresh(db_user)

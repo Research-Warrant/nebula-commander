@@ -69,6 +69,24 @@ class Settings(BaseSettings):
     # other providers.
     oidc_admin_role_claim: Optional[str] = None
     oidc_admin_role_value: str = "system-admin"
+    # Google Workspace: only accounts whose ID token has email_verified=true and an
+    # `hd` claim in this list may sign in (callback and raw IdP Bearer tokens).
+    # Empty = no domain restriction.
+    oidc_allowed_domains: str | list[str] = []
+    # Verified emails granted system-admin at login and on every request, for
+    # providers without a roles claim.
+    oidc_admin_emails: str | list[str] = []
+    # Also honor the role set on the Users page (users.system_role). Off by default:
+    # older versions stored the provider's admin claim there, so on an existing
+    # install review stored roles before turning this on.
+    oidc_admin_from_db: bool = False
+    # Step-up reauth (/api/auth/reauth/*). Google ignores prompt=login: use
+    # prompt=select_account, max_age=0 and request the auth_time claim.
+    oidc_reauth_prompt: Optional[str] = "login"
+    oidc_reauth_max_age: Optional[int] = None
+    oidc_reauth_request_auth_time_claim: bool = False
+    # When auth_time is expected, how recent the provider login must be.
+    oidc_reauth_max_auth_age_seconds: int = 300
 
     # JWT (for API / session after OIDC)
     jwt_secret_key: str = "change-this-in-production"
@@ -143,6 +161,13 @@ class Settings(BaseSettings):
         if not s:
             return []
         return [x.strip() for x in s.split(",") if x.strip()]
+
+    @field_validator("oidc_allowed_domains", "oidc_admin_emails", mode="after")
+    @classmethod
+    def normalize_lowercase_lists(cls, v: str | list[str]) -> list[str]:
+        """Comma-separated env value or list -> lowercased list."""
+        items = v if isinstance(v, list) else (v or "").split(",")
+        return [x.strip().lower() for x in items if x and x.strip()]
 
     @model_validator(mode="after")
     def derive_oidc_redirect_uri_from_public_url(self):
