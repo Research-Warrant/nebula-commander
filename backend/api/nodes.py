@@ -208,6 +208,15 @@ async def get_node_config(
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
     await _ensure_user_can_access_node(user, session, node)
+    return await node_config_response(session, request, node, user, enable_dns)
+
+
+async def node_config_response(
+    session: AsyncSession, request: Request, node: Node, user: UserInfo, enable_dns: bool = False
+) -> Response:
+    """The node's YAML config with ETag / If-None-Match support. The caller has already
+    checked access (also used by backend/api/service.py)."""
+    node_id = node.id
     if not node.ip_address:
         raise HTTPException(
             status_code=404,
@@ -900,7 +909,14 @@ async def delete_node(
     await _ensure_user_can_access_node(user, session, node)
 
     await _verify_reauth_or_403(user, body.reauth_token, session)
-    if body.confirmation != node.hostname:
+    await remove_node(session, request, node, user, body.confirmation)
+
+
+async def remove_node(session: AsyncSession, request: Request, node: Node, user: UserInfo, confirmation: str) -> None:
+    """Retire the node's certificate and delete it. The caller has already checked access
+    and any step-up auth (also used by backend/api/service.py)."""
+    node_id = node.id
+    if confirmation != node.hostname:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Confirmation does not match node hostname")
 
     if node.is_lighthouse:

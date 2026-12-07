@@ -33,6 +33,12 @@ NEBULA_COMMANDER_JWT_ALGORITHM=HS256
 # JWT token expiration in minutes (1440 = 24 hours)
 NEBULA_COMMANDER_JWT_EXPIRATION_MINUTES=1440
 
+# Service principals (comma-separated subs; empty disables): short-lived HS256 tokens signed with the
+# JWT secret, iss = SERVICE_TOKEN_ISSUER, system_role=system-admin. Only /api/service/*; 401 elsewhere.
+# NEBULA_COMMANDER_SERVICE_SUBJECTS=tunnels-service
+# NEBULA_COMMANDER_SERVICE_TOKEN_ISSUER=nebula-commander-service
+# NEBULA_COMMANDER_SERVICE_TOKEN_MAX_TTL_SECONDS=300
+
 # =============================================================================
 # Encryption at rest (required)
 # =============================================================================

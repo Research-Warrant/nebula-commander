@@ -22,6 +22,7 @@ from .device_throttle import rejected_device_tokens
 from ..database import get_session
 from ..models.db import LegacyDeviceKey, Node, User
 from ..services.encryption import decrypt_to_str
+from .service_principal import is_service_subject
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +161,9 @@ def _user_payload(credentials: Optional[HTTPAuthorizationCredentials]) -> Option
         return None
     payload = decode_token(credentials.credentials)
     if not payload or not payload.get("sub") or payload.get("reauth") or payload.get("sub") == "device":
+        return None
+    if is_service_subject(payload):
+        # Service principals only use /api/service/* (backend/api/service.py).
         return None
     if settings.oidc_issuer_url:
         # Raw IdP tokens skip /api/auth/callback, and sessions minted before the

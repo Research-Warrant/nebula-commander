@@ -94,6 +94,13 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expiration_minutes: int = 60 * 24  # 24 hours
 
+    # Service principals (backend/auth/service_principal.py): machine clients that call
+    # the API with short-lived HS256 tokens signed with the JWT secret. Comma-separated
+    # `sub` values; empty disables service tokens.
+    service_subjects: str | list[str] = []
+    service_token_issuer: str = "nebula-commander-service"
+    service_token_max_ttl_seconds: int = 300
+
     # Default certificate expiry (days)
     default_cert_expiry_days: int = 365
 
@@ -161,6 +168,13 @@ class Settings(BaseSettings):
         if not s:
             return []
         return [x.strip() for x in s.split(",") if x.strip()]
+
+    @field_validator("service_subjects", mode="after")
+    @classmethod
+    def normalize_service_subjects(cls, v: str | list[str]) -> list[str]:
+        """Comma-separated env value or list -> list (case preserved: `sub` is opaque)."""
+        items = v if isinstance(v, list) else (v or "").split(",")
+        return [x.strip() for x in items if x and x.strip()]
 
     @field_validator("oidc_allowed_domains", "oidc_admin_emails", mode="after")
     @classmethod
