@@ -1,4 +1,5 @@
 """Nodes API: list and manage Nebula nodes."""
+import hashlib
 import io
 import ipaddress
 import logging
@@ -178,6 +179,21 @@ async def list_nodes(
     ]
 
 
+def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
+    """True if an If-None-Match header names this ETag (quoted, unquoted, weak or a list)."""
+    if not if_none_match:
+        return False
+    for candidate in if_none_match.split(","):
+        candidate = candidate.strip()
+        if candidate == "*":
+            return True
+        if candidate.startswith("W/"):
+            candidate = candidate[2:]
+        if candidate.strip('"') == etag:
+            return True
+    return False
+
+
 @router.get("/{node_id}/config")
 async def get_node_config(
     node_id: int,
@@ -240,6 +256,10 @@ async def get_node_config(
     )
     if yaml_config is None:
         raise HTTPException(status_code=404, detail="Node not found")
+    etag = hashlib.sha256(yaml_config.encode("utf-8")).hexdigest()
+    if _etag_matches(request.headers.get("If-None-Match"), etag):
+        # Unchanged config: no body and no audit row, so pollers don't flood the log.
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": f'"{etag}"'})
     user_result = await session.execute(select(User).where(User.oidc_sub == user.sub))
     db_user = user_result.scalar_one_or_none()
     await log_audit(
@@ -255,7 +275,10 @@ async def get_node_config(
     return Response(
         content=yaml_config,
         media_type="application/yaml",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "ETag": f'"{etag}"',
+        },
     )
 
 
