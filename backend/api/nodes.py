@@ -31,7 +31,7 @@ from ..services.config_generator import (
     normalize_public_endpoint,
 )
 from ..services.ip_allocator import IPAllocator
-from ..services.cert_manager import CertManager
+from ..services.cert_manager import CertManager, require_signing_enabled
 from ..services.revocation import block_host_cert_file
 
 logger = logging.getLogger(__name__)
@@ -1020,6 +1020,9 @@ async def reenroll_node(
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
     await _ensure_user_can_access_node(user, session, node)
+    # Before retiring the old certificate: its files and blocklist entry aren't rolled back
+    # if issuing the new one fails, which would leave the node with no certificate at all.
+    require_signing_enabled()
 
     # If node has a certificate, retire it first: blocklist it, invalidate the old device
     # token, quarantine the IP (reclaimable by this same node below, so it keeps its IP).

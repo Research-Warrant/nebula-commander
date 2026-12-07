@@ -104,6 +104,10 @@ class Settings(BaseSettings):
     # Default certificate expiry (days)
     default_cert_expiry_days: int = 365
 
+    # False: every path that issues a host certificate returns 503 before allocating an IP
+    # (for a server sharing its CA and subnet with nodes it doesn't know yet).
+    signing_enabled: bool = True
+
     # Device token (issued on enroll) expiry in days; long-lived but not \"forever\"
     device_token_expiration_days: int = 365
 

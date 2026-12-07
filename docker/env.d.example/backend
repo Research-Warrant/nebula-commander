@@ -139,6 +139,16 @@ NEBULA_COMMANDER_OIDC_SCOPES=openid profile email
 # NEBULA_COMMANDER_OIDC_REAUTH_MAX_AUTH_AGE_SECONDS=600
 
 # =============================================================================
+# Certificate signing
+# =============================================================================
+# Set to false to stop this server from issuing host certificates: sign, create
+# node, re-enroll, re-sign on group/subnet edits and the service sign endpoint
+# return 503 before any IP is allocated. Reads, configs, revocation and deletes
+# keep working. Useful while the network shares its CA and subnet with nodes
+# this server doesn't know about yet.
+# NEBULA_COMMANDER_SIGNING_ENABLED=false
+
+# =============================================================================
 # CORS Configuration
 # =============================================================================
 
