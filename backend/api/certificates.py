@@ -76,6 +76,7 @@ class SignRequest(BaseModel):
 
 
 class SignResponse(BaseModel):
+    node_id: int
     ip_address: str
     certificate: str
     ca_certificate: Optional[str] = None
@@ -216,6 +217,7 @@ async def sign_certificate(
             logger.error("Unexpected error reading CA cert from %s: %s", network.ca_cert_path, e)
 
     return SignResponse(
+        node_id=node.id,
         ip_address=ip,
         certificate=cert_pem,
         ca_certificate=ca_pem,

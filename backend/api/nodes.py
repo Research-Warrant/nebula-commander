@@ -1,4 +1,5 @@
 """Nodes API: list and manage Nebula nodes."""
+import hashlib
 import io
 import ipaddress
 import logging
@@ -178,6 +179,21 @@ async def list_nodes(
     ]
 
 
+def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
+    """True if an If-None-Match header names this ETag (quoted, unquoted, weak or a list)."""
+    if not if_none_match:
+        return False
+    for candidate in if_none_match.split(","):
+        candidate = candidate.strip()
+        if candidate == "*":
+            return True
+        if candidate.startswith("W/"):
+            candidate = candidate[2:]
+        if candidate.strip('"') == etag:
+            return True
+    return False
+
+
 @router.get("/{node_id}/config")
 async def get_node_config(
     node_id: int,
@@ -192,6 +208,15 @@ async def get_node_config(
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
     await _ensure_user_can_access_node(user, session, node)
+    return await node_config_response(session, request, node, user, enable_dns)
+
+
+async def node_config_response(
+    session: AsyncSession, request: Request, node: Node, user: UserInfo, enable_dns: bool = False
+) -> Response:
+    """The node's YAML config with ETag / If-None-Match support. The caller has already
+    checked access (also used by backend/api/service.py)."""
+    node_id = node.id
     if not node.ip_address:
         raise HTTPException(
             status_code=404,
@@ -240,6 +265,10 @@ async def get_node_config(
     )
     if yaml_config is None:
         raise HTTPException(status_code=404, detail="Node not found")
+    etag = hashlib.sha256(yaml_config.encode("utf-8")).hexdigest()
+    if _etag_matches(request.headers.get("If-None-Match"), etag):
+        # Unchanged config: no body and no audit row, so pollers don't flood the log.
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": f'"{etag}"'})
     user_result = await session.execute(select(User).where(User.oidc_sub == user.sub))
     db_user = user_result.scalar_one_or_none()
     await log_audit(
@@ -255,7 +284,10 @@ async def get_node_config(
     return Response(
         content=yaml_config,
         media_type="application/yaml",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "ETag": f'"{etag}"',
+        },
     )
 
 
@@ -877,7 +909,14 @@ async def delete_node(
     await _ensure_user_can_access_node(user, session, node)
 
     await _verify_reauth_or_403(user, body.reauth_token, session)
-    if body.confirmation != node.hostname:
+    await remove_node(session, request, node, user, body.confirmation)
+
+
+async def remove_node(session: AsyncSession, request: Request, node: Node, user: UserInfo, confirmation: str) -> None:
+    """Retire the node's certificate and delete it. The caller has already checked access
+    and any step-up auth (also used by backend/api/service.py)."""
+    node_id = node.id
+    if confirmation != node.hostname:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Confirmation does not match node hostname")
 
     if node.is_lighthouse:
