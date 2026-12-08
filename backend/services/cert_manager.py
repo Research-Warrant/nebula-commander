@@ -22,6 +22,19 @@ from .revocation import block_host_cert_file, unblock_issued_cert
 logger = logging.getLogger(__name__)
 
 
+class SigningDisabledError(Exception):
+    """Certificate signing is turned off (settings.signing_enabled is false)."""
+
+    def __init__(self) -> None:
+        super().__init__("Certificate signing is disabled on this server.")
+
+
+def require_signing_enabled() -> None:
+    """Raise SigningDisabledError unless signing is enabled. Call before any side effect."""
+    if not settings.signing_enabled:
+        raise SigningDisabledError()
+
+
 def _unsafe_subnets_for_cert(node: Node, network: Network) -> list[str]:
     """CIDRs this node advertises as a subnet-router/exit-node gateway, for the cert's
     -subnets claim. nebula-cert refuses IPv6 unsafe networks on a host without an IPv6
@@ -90,6 +103,7 @@ class CertManager:
         Sign a host certificate (betterkeys: client sends only public key).
         Returns (ip_address, cert_pem).
         """
+        require_signing_enabled()
         await self.ensure_ca(network)
         duration_days = duration_days or settings.default_cert_expiry_days
         duration_hours = duration_days * 24
@@ -151,6 +165,7 @@ class CertManager:
         The private key is also stored on the server and served in the device bundle
         and node certs zip; it is still returned once in the API response.
         """
+        require_signing_enabled()
         await self.ensure_ca(network)
         duration_days = duration_days or settings.default_cert_expiry_days
         duration_hours = duration_days * 24
@@ -224,6 +239,7 @@ class CertManager:
         Returns the new cert_pem. Raises ValueError if the node has no existing
         certificate to re-sign (no public key or IP on file).
         """
+        require_signing_enabled()
         if not node.public_key or not node.ip_address:
             raise ValueError("Node has no existing certificate to re-sign")
 
@@ -293,6 +309,7 @@ class CertManager:
         Allocates IP, generates new keypair, signs, writes files, updates node, adds Certificate record.
         Returns (ip_address, cert_pem, private_key_pem, ca_pem, public_key_pem).
         """
+        require_signing_enabled()
         await self.ensure_ca(network)
         duration_days = duration_days or settings.default_cert_expiry_days
         duration_hours = duration_days * 24

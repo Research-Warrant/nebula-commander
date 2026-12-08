@@ -9,6 +9,7 @@ import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -36,6 +37,7 @@ from .api import (
 )
 from .database import AsyncSessionLocal
 from .middleware import MoveMiddleware, RateLimitMiddleware
+from .services.cert_manager import SigningDisabledError
 
 logging.basicConfig(
     level=logging.DEBUG if settings.debug else logging.INFO,
@@ -86,6 +88,14 @@ app = FastAPI(
     redoc_url="/api/redoc" if settings.api_docs_enabled else None,
     openapi_url="/api/openapi.json" if settings.api_docs_enabled else None,
 )
+
+
+async def signing_disabled_handler(request: Request, exc: SigningDisabledError) -> JSONResponse:
+    """settings.signing_enabled is false: the request would have issued a certificate."""
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+app.add_exception_handler(SigningDisabledError, signing_disabled_handler)
 
 # Server move: statement header on device responses, read-only while moving
 app.add_middleware(MoveMiddleware, session_factory=AsyncSessionLocal)
