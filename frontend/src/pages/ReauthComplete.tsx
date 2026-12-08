@@ -120,8 +120,15 @@ export function ReauthComplete() {
   const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const backendError = searchParams.get("error");
   // Missing code (and not a challenge redirect) – show error without setState in effect
   const missingCodeError = !code && !challenge;
+  const missingCodeMessage =
+    backendError === "reauth_stale"
+      ? "Your sign-in with your identity provider is too old to confirm this action. Sign out of your provider account (for example Google), sign in again, then retry."
+      : backendError
+        ? "Reauthentication failed. Please try again."
+        : "Missing reauthentication code.";
 
   useEffect(() => {
     if (challenge && !code) {
@@ -167,7 +174,7 @@ export function ReauthComplete() {
             Error
           </h2>
           <p className="text-gray-600 dark:text-gray-400">
-            {missingCodeError ? "Missing reauthentication code." : errorMessage}
+            {missingCodeError ? missingCodeMessage : errorMessage}
           </p>
           <Button color="gray" onClick={() => navigate("/")}>
             Back

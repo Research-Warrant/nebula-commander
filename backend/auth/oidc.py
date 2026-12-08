@@ -20,8 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import settings
 from .device_throttle import rejected_device_tokens
 from ..database import get_session
-from ..models.db import LegacyDeviceKey, Node
+from ..models.db import LegacyDeviceKey, Node, User
 from ..services.encryption import decrypt_to_str
+from .service_principal import is_service_subject
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,39 @@ def _get_signing_key_from_jwks(token: str, issuer_url: str) -> Optional[dict]:
         return None
 
 
+def is_true_claim(value) -> bool:
+    return value is True or str(value).lower() == "true"
+
+
+def identity_rejection(claims: dict) -> Optional[str]:
+    """Why these IdP claims may not sign in under oidc_allowed_domains, or None if they may.
+
+    Google sets `hd` only for Workspace accounts, so a personal Gmail address never
+    passes; the email suffix alone is not trusted."""
+    if not settings.oidc_allowed_domains:
+        return None
+    if not is_true_claim(claims.get("email_verified")):
+        return "email_unverified"
+    hd = claims.get("hd")
+    if not hd:
+        return "missing_hd"
+    if str(hd).lower() not in settings.oidc_allowed_domains:
+        return "domain_not_allowed"
+    return None
+
+
+def resolve_system_role(email: Optional[str], email_verified, claim_role: str, db_role: Optional[str]) -> str:
+    """system-admin from the provider's role claim, a verified email in oidc_admin_emails,
+    or (with oidc_admin_from_db) the role an admin set on the Users page."""
+    if claim_role == "system-admin":
+        return "system-admin"
+    if settings.oidc_admin_from_db and db_role == "system-admin":
+        return "system-admin"
+    if email and is_true_claim(email_verified) and email.strip().lower() in settings.oidc_admin_emails:
+        return "system-admin"
+    return "user"
+
+
 def decode_token(token: str) -> Optional[dict]:
     """Decode and validate JWT. Uses OIDC JWKS if issuer is set, else JWT secret."""
     try:
@@ -114,6 +148,10 @@ class UserInfo(BaseModel):
     email: Optional[str] = None
     role: str = "user"  # Legacy field
     system_role: str = "user"  # system-admin or user; network ownership is per-network in backend
+    # Role to store when an endpoint creates this user's row. With OIDC it is always
+    # "user": the DB role is reserved for promotions from the Users page, so an admin
+    # from oidc_admin_emails or a provider claim is never persisted.
+    stored_role: str = "user"
 
 
 def _user_payload(credentials: Optional[HTTPAuthorizationCredentials]) -> Optional[dict]:
@@ -124,6 +162,16 @@ def _user_payload(credentials: Optional[HTTPAuthorizationCredentials]) -> Option
     payload = decode_token(credentials.credentials)
     if not payload or not payload.get("sub") or payload.get("reauth") or payload.get("sub") == "device":
         return None
+    if is_service_subject(payload):
+        # Service principals only use /api/service/* (backend/api/service.py).
+        return None
+    if settings.oidc_issuer_url:
+        # Raw IdP tokens skip /api/auth/callback, and sessions minted before the
+        # allowlist was turned on carry no `hd`: check every user token here.
+        reason = identity_rejection(payload)
+        if reason:
+            logger.warning("Rejected token for %s: %s", payload.get("email") or payload.get("sub"), reason)
+            return None
     return payload
 
 
@@ -133,6 +181,7 @@ def _user_info(payload: dict) -> UserInfo:
         email=payload.get("email"),
         role=payload.get("role", "user"),
         system_role=payload.get("system_role", payload.get("role", "user")),
+        stored_role=payload.get("system_role", payload.get("role", "user")),
     )
 
 
@@ -158,7 +207,21 @@ async def get_current_user_optional(
         return None
     if state != "ok" and (settings.require_mfa or await mfa.enabled_for_sub(session, payload["sub"])):
         return None
-    return _user_info(payload)
+    user = _user_info(payload)
+    if settings.oidc_issuer_url:
+        user.system_role = user.role = await _current_system_role(session, payload)
+        user.stored_role = "user"
+    return user
+
+
+async def _current_system_role(session: AsyncSession, payload: dict) -> str:
+    """Per request, so list removals and UI demotions apply before the JWT expires.
+    `idp_role` is the provider-claim role minted at login (older tokens: system_role)."""
+    db_role = (
+        await session.execute(select(User.system_role).where(User.oidc_sub == payload["sub"]))
+    ).scalar_one_or_none()
+    claim_role = payload.get("idp_role", payload.get("system_role", payload.get("role", "user")))
+    return resolve_system_role(payload.get("email"), payload.get("email_verified"), claim_role, db_role)
 
 
 async def get_login_in_progress(

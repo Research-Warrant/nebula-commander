@@ -404,7 +404,7 @@ async def accept_invitation(
         db_user = User(
             oidc_sub=user_info.sub,
             email=user_info.email,
-            system_role=user_info.system_role,
+            system_role=user_info.stored_role,
         )
         session.add(db_user)
         await session.flush()
