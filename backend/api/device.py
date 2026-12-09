@@ -407,6 +407,8 @@ async def device_config(
 ):
     """
     Return Nebula YAML config for this device (inline PKI). Use Authorization: Bearer <device_token>.
+    Nodes without a stored host key get the CA and certificate inline and pki.key as a
+    path (/etc/nebula/host.key) to the key the device keeps.
     Send If-None-Match: <etag> to get 304 when config unchanged.
     ncclient before 0.8.0 doesn't send X-Ncclient-Features: tun-dev and gets tun.dev
     nebula1 whatever the network's device is.
@@ -431,17 +433,17 @@ async def device_config(
     if not host_cert_file.exists():
         raise HTTPException(status_code=404, detail="Host certificate not found")
     host_key_file = host_key_path(node.network_id, node.hostname)
-    if not host_key_file.exists():
-        raise HTTPException(
-            status_code=404,
-            detail="Host key not stored. Create the certificate in the UI so the key is stored for inline config.",
-        )
     ca_path = Path(network.ca_cert_path)
     if not ca_path.exists():
         raise HTTPException(status_code=404, detail="CA certificate not found")
     ca_content = read_cert_store_file(ca_path)
     host_cert_content = read_cert_store_file(host_cert_file)
-    host_key_content = read_cert_store_file(host_key_file)
+    # A node signed from its public key (/sign) has no key on the server: its config
+    # carries the CA and certificate inline and points pki.key at the device's own key
+    # file. The ETag still changes when the certificate does (renewal, CA rotation).
+    host_key_content = (
+        read_cert_store_file(host_key_file) if host_key_file.exists() else None
+    )
     inline_pki = (ca_content, host_cert_content, host_key_content)
     features = request.headers.get("X-Ncclient-Features")
     yaml_config = await generate_config_for_node(

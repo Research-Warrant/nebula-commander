@@ -148,6 +148,10 @@ NEBULA_COMMANDER_OIDC_SCOPES=openid profile email
 # this server doesn't know about yet.
 # NEBULA_COMMANDER_SIGNING_ENABLED=false
 
+# true (upstream default): unknown names under the DNS domain resolve to the first node.
+# false: NXDOMAIN, so typos and deleted nodes don't silently reach some node.
+# NEBULA_COMMANDER_DNS_CATCHALL_ENABLED=false
+
 # =============================================================================
 # CORS Configuration
 # =============================================================================
