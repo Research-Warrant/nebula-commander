@@ -31,7 +31,7 @@ from ..services.config_generator import (
     normalize_public_endpoint,
 )
 from ..services.ip_allocator import IPAllocator
-from ..services.cert_manager import CertManager, require_signing_enabled
+from ..services.cert_manager import CertManager, require_ca_can_sign, require_signing_enabled
 from ..services.revocation import block_host_cert_file
 
 logger = logging.getLogger(__name__)
@@ -1020,9 +1020,14 @@ async def reenroll_node(
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
     await _ensure_user_can_access_node(user, session, node)
+    net_result = await session.execute(select(Network).where(Network.id == node.network_id))
+    network = net_result.scalar_one_or_none()
+    if not network:
+        raise HTTPException(status_code=404, detail="Network not found")
     # Before retiring the old certificate: its files and blocklist entry aren't rolled back
     # if issuing the new one fails, which would leave the node with no certificate at all.
     require_signing_enabled()
+    require_ca_can_sign(network)
 
     # If node has a certificate, retire it first: blocklist it, invalidate the old device
     # token, quarantine the IP (reclaimable by this same node below, so it keeps its IP).
@@ -1034,11 +1039,7 @@ async def reenroll_node(
     node.last_seen = None
     await session.flush()
 
-    # Load network and create new certificate for existing node
-    net_result = await session.execute(select(Network).where(Network.id == node.network_id))
-    network = net_result.scalar_one_or_none()
-    if not network:
-        raise HTTPException(status_code=404, detail="Network not found")
+    # Create the new certificate for the existing node
 
     cert_manager = CertManager(session)
     await cert_manager.create_host_certificate_for_existing_node(node, network)

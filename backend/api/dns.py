@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.oidc import require_user, require_device_token, UserInfo
 from ..auth.permissions import check_network_permission
+from ..config import settings
 from ..database import get_session
 from ..models import (
     Network,
@@ -349,12 +350,14 @@ def _build_dnsmasq_config(
     # (omit domain= to avoid any interaction with host-record matching)
     lines.append(f"local=/{domain}/")
     lines.append("")
-    # Fallback IP for the domain (first node with an IP); address= makes *.domain resolve
+    # Fallback IP for the domain (first node with an IP); address= makes *.domain resolve.
+    # Without it (dns_catchall_enabled false) unknown names under local= get NXDOMAIN.
     fallback_ip = None
-    for n in nodes:
-        if n.ip_address:
-            fallback_ip = n.ip_address
-            break
+    if settings.dns_catchall_enabled:
+        for n in nodes:
+            if n.ip_address:
+                fallback_ip = n.ip_address
+                break
     if fallback_ip:
         lines.append(f"address=/{domain}/{fallback_ip}")
         lines.append(f"host-record={domain},{fallback_ip}")

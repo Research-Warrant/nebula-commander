@@ -566,7 +566,7 @@ def build_config(
     network: Network,
     peer_nodes: list[Node],
     group_firewalls: list[Any],
-    inline_pki: Optional[tuple[str, str, str]] = None,
+    inline_pki: Optional[tuple[str, str, Optional[str]]] = None,
     mobile_dns: Optional[dict[str, list[str]]] = None,
     blocklist: Optional[list[str]] = None,
     per_network_tun_dev: bool = True,
@@ -600,7 +600,9 @@ def build_config(
         pki_section: dict[str, Any] = {
             "ca": ca_pem.rstrip() + "\n",
             "cert": cert_pem.rstrip() + "\n",
-            "key": key_pem.rstrip() + "\n",
+            # Keyless node (signed from its public key): the key stays on the device,
+            # at the default path; the device rewrites it if it keeps the key elsewhere.
+            "key": key_pem.rstrip() + "\n" if key_pem is not None else DEFAULT_PKI_KEY,
         }
     else:
         pki_section = _default_pki()
@@ -643,7 +645,7 @@ def build_config(
 async def generate_config_for_node(
     session: AsyncSession,
     node_id: int,
-    inline_pki: Optional[tuple[str, str, str]] = None,
+    inline_pki: Optional[tuple[str, str, Optional[str]]] = None,
     mobile_dns: Optional[dict[str, list[str]]] = None,
     per_network_tun_dev: bool = True,
 ) -> Optional[str]:

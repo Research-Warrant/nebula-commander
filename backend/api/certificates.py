@@ -1,6 +1,6 @@
 """Certificates API: create (server-generated keypair), sign (betterkeys), list."""
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -15,7 +15,7 @@ from pathlib import Path
 from ..models import Network, Node, Certificate, User
 from ..services.audit import get_client_ip, log_audit
 from ..services.cert_store import read_cert_store_file
-from ..services.cert_manager import CertManager
+from ..services.cert_manager import CertManager, cert_expires_at
 from ..services.config_generator import normalize_public_endpoint
 from ..services.ip_allocator import IPAllocator
 from ..utils.names import validate_group_name, validate_node_name
@@ -186,7 +186,7 @@ async def sign_certificate(
         node.status = "active"
         await session.flush()
 
-    expires_at = datetime.utcnow() + timedelta(days=duration)
+    expires_at = cert_expires_at(cert_pem)
     cert_record = Certificate(
         node_id=node.id,
         expires_at=expires_at,
@@ -340,7 +340,7 @@ async def create_certificate(
     session.add(node)
     await session.flush()
 
-    expires_at = datetime.utcnow() + timedelta(days=duration)
+    expires_at = cert_expires_at(cert_pem)
     cert_record = Certificate(
         node_id=node.id,
         expires_at=expires_at,

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import settings
 from ..models import Network, Node, Certificate, AllocatedIP
 from ..utils.names import ca_name
-from ..utils.nebula_cert import _check_path_under_roots, ca_generate, cert_sign, keygen
+from ..utils.nebula_cert import _check_path_under_roots, ca_generate, cert_info, cert_sign, keygen
 from .cert_store import host_cert_path, host_key_path, read_cert_store_file, write_cert_store_file
 from .ip_allocator import IPAllocator
 from .revocation import block_host_cert_file, unblock_issued_cert
@@ -27,6 +27,48 @@ class SigningDisabledError(Exception):
 
     def __init__(self) -> None:
         super().__init__("Certificate signing is disabled on this server.")
+
+
+# Host certificates end at least this long before their CA. nebula-cert refuses to sign a
+# certificate that outlives the CA, and time passes between reading the CA and signing.
+CA_EXPIRY_MARGIN = timedelta(hours=1)
+
+
+class CAExpiringError(Exception):
+    """The network's CA expires too soon to sign any certificate (rotate the CA)."""
+
+    def __init__(self, ca_not_after: datetime) -> None:
+        super().__init__(
+            f"The network CA expires at {ca_not_after.isoformat()}Z, too soon to sign a "
+            "certificate. Rotate the CA."
+        )
+
+
+def cert_duration_hours(ca_pem: str, duration_days: Optional[int]) -> int:
+    """Hours to sign for: the requested days (or the default), capped so the certificate
+    ends CA_EXPIRY_MARGIN before the CA does. Raises CAExpiringError if less than one
+    hour would be left."""
+    requested = (duration_days or settings.default_cert_expiry_days) * 24
+    _fingerprint, ca_not_after = cert_info(ca_pem)
+    remaining = int((ca_not_after - CA_EXPIRY_MARGIN - datetime.utcnow()).total_seconds() // 3600)
+    if remaining < 1:
+        raise CAExpiringError(ca_not_after)
+    return min(requested, remaining)
+
+
+def require_ca_can_sign(network: Network) -> None:
+    """Raise CAExpiringError if the network's existing CA expires too soon to sign. For
+    callers that retire a certificate before issuing its replacement: check first, so a
+    refusal doesn't leave the node with no certificate. A network without a CA yet
+    passes (ensure_ca creates a fresh one)."""
+    if network.ca_cert_path and Path(network.ca_cert_path).exists():
+        cert_duration_hours(read_cert_store_file(Path(network.ca_cert_path)), None)
+
+
+def cert_expires_at(cert_pem: str) -> datetime:
+    """The signed certificate's real notAfter (naive UTC), which may be earlier than
+    now + the requested days when the duration was capped at the CA's expiry."""
+    return cert_info(cert_pem)[1]
 
 
 def require_signing_enabled() -> None:
@@ -105,8 +147,9 @@ class CertManager:
         """
         require_signing_enabled()
         await self.ensure_ca(network)
-        duration_days = duration_days or settings.default_cert_expiry_days
-        duration_hours = duration_days * 24
+        duration_hours = cert_duration_hours(
+            read_cert_store_file(Path(network.ca_cert_path)), duration_days
+        )
         out_crt = host_cert_path(network.id, name)
 
         ip = await self.ip_allocator.allocate(
@@ -167,8 +210,9 @@ class CertManager:
         """
         require_signing_enabled()
         await self.ensure_ca(network)
-        duration_days = duration_days or settings.default_cert_expiry_days
-        duration_hours = duration_days * 24
+        duration_hours = cert_duration_hours(
+            read_cert_store_file(Path(network.ca_cert_path)), duration_days
+        )
         out_crt = host_cert_path(network.id, name)
         key_file = host_key_path(network.id, name)
 
@@ -244,8 +288,9 @@ class CertManager:
             raise ValueError("Node has no existing certificate to re-sign")
 
         await self.ensure_ca(network)
-        duration_days = duration_days or settings.default_cert_expiry_days
-        duration_hours = duration_days * 24
+        duration_hours = cert_duration_hours(
+            read_cert_store_file(Path(network.ca_cert_path)), duration_days
+        )
 
         out_crt = host_cert_path(network.id, node.hostname)
         out_crt.parent.mkdir(parents=True, exist_ok=True)
@@ -291,8 +336,7 @@ class CertManager:
             .where(Certificate.node_id == node.id, Certificate.revoked_at.is_(None))
             .values(revoked_at=datetime.utcnow())
         )
-        expires_at = datetime.utcnow() + timedelta(days=duration_days)
-        self.session.add(Certificate(node_id=node.id, expires_at=expires_at))
+        self.session.add(Certificate(node_id=node.id, expires_at=cert_expires_at(cert_pem)))
         await self.session.flush()
 
         return cert_pem
@@ -311,8 +355,9 @@ class CertManager:
         """
         require_signing_enabled()
         await self.ensure_ca(network)
-        duration_days = duration_days or settings.default_cert_expiry_days
-        duration_hours = duration_days * 24
+        duration_hours = cert_duration_hours(
+            read_cert_store_file(Path(network.ca_cert_path)), duration_days
+        )
         name = node.hostname
         out_crt = host_cert_path(network.id, name)
         key_file = host_key_path(network.id, name)
@@ -361,10 +406,9 @@ class CertManager:
         node.status = "active"
         await self.session.flush()
 
-        expires_at = datetime.utcnow() + timedelta(days=duration_days)
         cert_record = Certificate(
             node_id=node.id,
-            expires_at=expires_at,
+            expires_at=cert_expires_at(cert_pem),
         )
         self.session.add(cert_record)
         await self.session.flush()

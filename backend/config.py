@@ -108,6 +108,11 @@ class Settings(BaseSettings):
     # (for a server sharing its CA and subnet with nodes it doesn't know yet).
     signing_enabled: bool = True
 
+    # True: dnsmasq answers every unknown name under the network's DNS domain with the
+    # first node's IP (address=/<domain>/<ip>). False: unknown and deleted names get
+    # NXDOMAIN; only nodes, aliases and the domain's own records resolve.
+    dns_catchall_enabled: bool = True
+
     # Device token (issued on enroll) expiry in days; long-lived but not \"forever\"
     device_token_expiration_days: int = 365
 
