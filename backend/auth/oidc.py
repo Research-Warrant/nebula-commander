@@ -82,33 +82,57 @@ def is_true_claim(value) -> bool:
     return value is True or str(value).lower() == "true"
 
 
+def email_allowed(email: Optional[str]) -> bool:
+    """Whether this email passes the sign-in email list (always, when there is none)."""
+    allowed = settings.effective_allowed_emails()
+    return not allowed or bool(email and email.strip().lower() in allowed)
+
+
 def identity_rejection(claims: dict) -> Optional[str]:
-    """Why these IdP claims may not sign in under oidc_allowed_domains, or None if they may.
+    """Why these IdP claims may not sign in, or None if they may: oidc_allowed_domains,
+    then the email list (settings.effective_allowed_emails).
 
     Google sets `hd` only for Workspace accounts, so a personal Gmail address never
     passes; the email suffix alone is not trusted."""
-    if not settings.oidc_allowed_domains:
+    domains = settings.oidc_allowed_domains
+    emails = settings.effective_allowed_emails()
+    if not domains and not emails:
         return None
     if not is_true_claim(claims.get("email_verified")):
         return "email_unverified"
-    hd = claims.get("hd")
-    if not hd:
-        return "missing_hd"
-    if str(hd).lower() not in settings.oidc_allowed_domains:
-        return "domain_not_allowed"
+    if domains:
+        hd = claims.get("hd")
+        if not hd:
+            return "missing_hd"
+        if str(hd).lower() not in domains:
+            return "domain_not_allowed"
+    if not email_allowed(claims.get("email")):
+        return "email_not_allowed"
     return None
 
 
 def resolve_system_role(email: Optional[str], email_verified, claim_role: str, db_role: Optional[str]) -> str:
     """system-admin from the provider's role claim, a verified email in oidc_admin_emails,
-    or (with oidc_admin_from_db) the role an admin set on the Users page."""
+    or (with oidc_admin_from_db) the role an admin set on the Users page; otherwise the
+    default role (settings.effective_default_system_role)."""
     if claim_role == "system-admin":
         return "system-admin"
     if settings.oidc_admin_from_db and db_role == "system-admin":
         return "system-admin"
     if email and is_true_claim(email_verified) and email.strip().lower() in settings.oidc_admin_emails:
         return "system-admin"
-    return "user"
+    return settings.effective_default_system_role()
+
+
+def effective_role_for_row(email: Optional[str], db_role: Optional[str]) -> str:
+    """The role a stored user gets on sign-in, for the Users page: "no-access" when the
+    email list keeps them out. Stored emails come from a verified login; the provider's
+    role claim isn't stored, so an admin by claim alone shows as the default role."""
+    if not settings.oidc_issuer_url:
+        return db_role or "user"
+    if not email_allowed(email):
+        return "no-access"
+    return resolve_system_role(email, True, "user", db_role)
 
 
 def decode_token(token: str) -> Optional[dict]:

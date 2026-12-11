@@ -82,7 +82,9 @@ const Login: React.FC = () => {
                 ? 'Authentication failed. Please try again.' 
                 : error === 'domain_not_allowed'
                   ? 'This account is not allowed to sign in. Use your organization account.'
-                  : 'An error occurred during login.'}
+                  : error === 'email_not_allowed'
+                    ? 'This account is not on the list of people allowed to sign in. Ask an administrator for access.'
+                    : 'An error occurred during login.'}
             </p>
           </div>
         )}

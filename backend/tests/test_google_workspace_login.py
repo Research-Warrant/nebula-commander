@@ -94,6 +94,10 @@ async def api(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "oidc_admin_role_claim", None)
     monkeypatch.setattr(settings, "oidc_allowed_domains", [DOMAIN])
     monkeypatch.setattr(settings, "oidc_admin_emails", [ADMIN])
+    # Any account from the domain signs in, as user by default. The email allowlist and
+    # default role are covered in test_email_allowlist.py.
+    monkeypatch.setattr(settings, "oidc_allowed_emails", ["*"])
+    monkeypatch.setattr(settings, "oidc_default_system_role", None)
     monkeypatch.setattr(settings, "oidc_admin_from_db", True)
     monkeypatch.setattr(settings, "require_mfa", False)
     monkeypatch.setattr(auth_api, "get_oauth_client", lambda: fake)
