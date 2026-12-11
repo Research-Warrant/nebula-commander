@@ -2,7 +2,7 @@
 Application configuration for Nebula Commander
 """
 import os
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import urlparse
 
 from pydantic import field_validator, model_validator
@@ -80,6 +80,12 @@ class Settings(BaseSettings):
     # older versions stored the provider's admin claim there, so on an existing
     # install review stored roles before turning this on.
     oidc_admin_from_db: bool = False
+    # Verified emails that may sign in (on top of oidc_allowed_domains). Empty: falls back to
+    # oidc_admin_emails; "*": no email check. See effective_allowed_emails().
+    oidc_allowed_emails: str | list[str] = []
+    # Role for everyone not made admin another way. Unset: system-admin while sign-in is
+    # restricted to an email list, user otherwise.
+    oidc_default_system_role: Optional[Literal["user", "system-admin"]] = None
     # Step-up reauth (/api/auth/reauth/*). Google ignores prompt=login: use
     # prompt=select_account, max_age=0 and request the auth_time claim.
     oidc_reauth_prompt: Optional[str] = "login"
@@ -185,12 +191,40 @@ class Settings(BaseSettings):
         items = v if isinstance(v, list) else (v or "").split(",")
         return [x.strip() for x in items if x and x.strip()]
 
-    @field_validator("oidc_allowed_domains", "oidc_admin_emails", mode="after")
+    @field_validator("oidc_allowed_domains", "oidc_admin_emails", "oidc_allowed_emails", mode="after")
     @classmethod
     def normalize_lowercase_lists(cls, v: str | list[str]) -> list[str]:
         """Comma-separated env value or list -> lowercased list."""
         items = v if isinstance(v, list) else (v or "").split(",")
         return [x.strip().lower() for x in items if x and x.strip()]
+
+    def effective_allowed_emails(self) -> list[str]:
+        """Emails that may sign in; empty means no email restriction."""
+        if self.oidc_allowed_emails == ["*"]:
+            return []
+        return self.oidc_allowed_emails or self.oidc_admin_emails
+
+    def effective_default_system_role(self) -> str:
+        if self.oidc_default_system_role:
+            return self.oidc_default_system_role
+        return "system-admin" if self.effective_allowed_emails() else "user"
+
+    @model_validator(mode="after")
+    def check_default_role_needs_an_email_list(self):
+        """A system-admin default without an email list would make every account the
+        provider (and oidc_allowed_domains) lets through an admin."""
+        if (
+            self.oidc_issuer_url
+            and self.oidc_default_system_role == "system-admin"
+            and not self.effective_allowed_emails()
+        ):
+            raise ValueError(
+                "NEBULA_COMMANDER_OIDC_DEFAULT_SYSTEM_ROLE=system-admin needs an email list: set "
+                "NEBULA_COMMANDER_OIDC_ALLOWED_EMAILS (or NEBULA_COMMANDER_OIDC_ADMIN_EMAILS)."
+            )
+        if "*" in self.oidc_allowed_emails and self.oidc_allowed_emails != ["*"]:
+            raise ValueError('NEBULA_COMMANDER_OIDC_ALLOWED_EMAILS: "*" can\'t be combined with emails.')
+        return self
 
     @model_validator(mode="after")
     def derive_oidc_redirect_uri_from_public_url(self):

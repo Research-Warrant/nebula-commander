@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, func, update, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.oidc import UserInfo, require_user
+from ..auth.oidc import UserInfo, effective_role_for_row, require_user
 from ..auth.permissions import require_system_admin
 from ..auth.reauth import clear_reauth_challenge, decode_reauth_token, verify_reauth
 from ..database import get_session
@@ -197,7 +197,8 @@ class UserResponse(BaseModel):
     id: int
     oidc_sub: str
     email: Optional[str]
-    system_role: str
+    system_role: str  # stored on the Users page; see effective_role
+    effective_role: str = "user"  # what the user gets on sign-in: system-admin, user or no-access
     created_at: str
     network_count: int = 0
     two_factor_enabled: bool = False
@@ -236,6 +237,7 @@ async def list_users(
             oidc_sub=user.oidc_sub,
             email=user.email,
             system_role=user.system_role,
+            effective_role=effective_role_for_row(user.email, user.system_role),
             created_at=user.created_at.isoformat() if user.created_at else "",
             network_count=network_count,
             two_factor_enabled=user.id in two_factor,
@@ -283,6 +285,7 @@ async def get_user(
         oidc_sub=user.oidc_sub,
         email=user.email,
         system_role=user.system_role,
+        effective_role=effective_role_for_row(user.email, user.system_role),
         created_at=user.created_at.isoformat() if user.created_at else "",
         network_count=len(networks),
         networks=networks,
@@ -301,12 +304,15 @@ async def update_user(
     admin: UserInfo = Depends(require_system_admin),
     session: AsyncSession = Depends(get_session),
 ):
-    """Update user (system admins only)."""
+    """Update user (system admins only). Nobody changes their own role."""
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+
+    if user.oidc_sub == admin.sub:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can't change your own role")
     
     if body.system_role:
         if body.system_role not in ("system-admin", "user"):
@@ -342,8 +348,10 @@ async def update_user(
         oidc_sub=user.oidc_sub,
         email=user.email,
         system_role=user.system_role,
+        effective_role=effective_role_for_row(user.email, user.system_role),
         created_at=user.created_at.isoformat() if user.created_at else "",
         network_count=network_count,
+        two_factor_enabled=user.id in await enabled_user_ids(session),
     )
 
 

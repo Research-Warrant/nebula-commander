@@ -5,13 +5,17 @@ import { HiPencil, HiTrash } from 'react-icons/hi';
 import { RequireSystemAdmin } from '../components/permissions/RequireSystemAdmin';
 import { CodeInput } from '../components/settings/TwoFactor';
 import { useToast } from '../contexts/ToastContext';
+import { useAuth } from '../contexts/AuthContext';
 import { apiClient, resetUserTwoFactor } from '../api/client';
 import { startReauthFlow, type HandedOffReauthState } from './ReauthComplete';
 
 interface User {
   id: number;
+  oidc_sub: string;
   email: string;
+  // Stored role (set here); effective_role is what the user gets on sign-in.
   system_role: string;
+  effective_role?: string;
   network_count: number;
   created_at: string;
   two_factor_enabled?: boolean;
@@ -46,6 +50,7 @@ export const Users: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { user: currentUser } = useAuth();
   const [reset, setReset] = useState<HandedOffReauthState<'2fa-reset'> | null>(null);
   const [resetCode, setResetCode] = useState('');
   const [resetError, setResetError] = useState<string | null>(null);
@@ -164,10 +169,17 @@ export const Users: React.FC = () => {
     switch (role) {
       case 'system-admin':
         return 'failure';
+      case 'no-access':
+        return 'warning';
       default:
         return 'gray';
     }
   };
+
+  const effectiveRole = (user: User) => user.effective_role ?? user.system_role;
+  const isSelf = selectedUser !== null && selectedUser.oidc_sub === currentUser?.sub;
+  // The stored role only matters when it can change the effective one.
+  const storedRoleHasNoEffect = currentUser?.default_system_role === 'system-admin';
 
   return (
     <RequireSystemAdmin>
@@ -203,8 +215,8 @@ export const Users: React.FC = () => {
                   {user.email || 'N/A'}
                 </p>
                 <div className="mt-1">
-                  <Badge color={getRoleBadgeColor(user.system_role)} size="sm">
-                    {user.system_role}
+                  <Badge color={getRoleBadgeColor(effectiveRole(user))} size="sm">
+                    {effectiveRole(user)}
                   </Badge>
                 </div>
                 <div className="mt-1">
@@ -232,8 +244,16 @@ export const Users: React.FC = () => {
                   <p className="text-sm text-[var(--nc-bg2-light-contrast)] dark:text-[var(--nc-bg2-dark-contrast)]">{selectedUser.email || 'N/A'}</p>
                 </div>
                 <div>
-                  <Label value="System Role" />
-                  {isEditingRole ? (
+                  <Label value="Effective Role" />
+                  <div className="mt-1">
+                    <Badge color={getRoleBadgeColor(effectiveRole(selectedUser))} size="sm" className="inline-flex">
+                      {effectiveRole(selectedUser)}
+                    </Badge>
+                  </div>
+                </div>
+                <div>
+                  <Label value="Stored Role" />
+                  {isEditingRole && !isSelf ? (
                     <div className="flex items-center gap-2 mt-1">
                       <Select
                         id="role"
@@ -254,12 +274,21 @@ export const Users: React.FC = () => {
                   ) : (
                     <div className="flex items-center gap-2 mt-1">
                       <p className="text-sm text-[var(--nc-bg2-light-contrast)] dark:text-[var(--nc-bg2-dark-contrast)]">{selectedUser.system_role}</p>
-                      <Button size="xs" color="gray" onClick={handleStartEditRole}>
-                        <HiPencil className="mr-1 h-3.5 w-3.5" />
-                        Edit
-                      </Button>
+                      {!isSelf && (
+                        <Button size="xs" color="gray" onClick={handleStartEditRole}>
+                          <HiPencil className="mr-1 h-3.5 w-3.5" />
+                          Edit
+                        </Button>
+                      )}
                     </div>
                   )}
+                  {isSelf ? (
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">You can't change your own role.</p>
+                  ) : storedRoleHasNoEffect ? (
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      No effect while the default role is system-admin: everyone who can sign in is an admin.
+                    </p>
+                  ) : null}
                 </div>
                 <div>
                   <Label value="Created" />

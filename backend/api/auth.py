@@ -282,6 +282,8 @@ async def me(
         "email": current_user.email,
         "role": current_user.role,
         "system_role": current_user.system_role,
+        # The role everyone gets unless made admin another way (Users page explains it).
+        "default_system_role": settings.effective_default_system_role() if settings.oidc_issuer_url else None,
         "two_factor_enabled": await mfa.enabled_for_sub(session, current_user.sub),
         "require_mfa": settings.require_mfa,
         # The UI shows a read-only banner while this instance is moving (backend/api/move.py).
@@ -369,7 +371,7 @@ async def callback(request: Request, session: AsyncSession = Depends(get_session
         oidc_sub = user_info.get("sub")
         email = user_info.get("email") or user_info.get("preferred_username") or "unknown"
 
-        # Domain allowlist (Google Workspace `hd`), before any user row is created.
+        # Domain and email allowlists, before any user row is created.
         rejection = identity_rejection(user_info)
         if rejection:
             await log_audit(
@@ -381,7 +383,8 @@ async def callback(request: Request, session: AsyncSession = Depends(get_session
                 client_ip=client_ip,
             )
             await session.commit()
-            return RedirectResponse(url=f"{get_safe_redirect_url(request)}/login?error=domain_not_allowed")
+            error = "email_not_allowed" if rejection == "email_not_allowed" else "domain_not_allowed"
+            return RedirectResponse(url=f"{get_safe_redirect_url(request)}/login?error={error}")
 
         # Map to system role (only system-admin is elevated; network ownership is per-network in backend)
         idp_role = "user"  # from the provider's claims only
@@ -402,6 +405,12 @@ async def callback(request: Request, session: AsyncSession = Depends(get_session
         # Get or create user and log login success
         user_result = await session.execute(select(User).where(User.oidc_sub == oidc_sub))
         db_user = user_result.scalar_one_or_none()
+        if db_user:
+            # A renamed account keeps its sub: store the verified email the lists just checked,
+            # so the Users page judges the address that signs in.
+            verified_email = user_info.get("email") if is_true_claim(user_info.get("email_verified")) else None
+            if verified_email and db_user.email != verified_email:
+                db_user.email = verified_email
         if not db_user:
             db_user = await _claim_imported_user(session, user_info, oidc_sub, client_ip)
         if not db_user:
@@ -689,6 +698,7 @@ async def reauth_callback(request: Request, session: AsyncSession = Depends(get_
             frontend_url = get_safe_redirect_url(request)
             return RedirectResponse(url=f"{frontend_url}/reauth/complete?error=reauth_stale")
 
+    identity = id_claims
     if not user_sub and token_data.get("access_token"):
         # Fallback: userinfo endpoint
         client = get_oauth_client()
@@ -696,9 +706,26 @@ async def reauth_callback(request: Request, session: AsyncSession = Depends(get_
             try:
                 user_info = await client.userinfo(token=token_data)
                 user_sub = user_info.get("sub") if user_info else None
+                identity = dict(user_info) if user_info else None
             except Exception as e:
                 logger.debug("Userinfo fallback failed during reauth: %s", e)
     if not user_sub:
+        frontend_url = get_safe_redirect_url(request)
+        return RedirectResponse(url=f"{frontend_url}/reauth/complete?error=reauth_failed")
+
+    # The login's sign-in rules again: someone taken off the domain or email list can't
+    # step up with a session minted before.
+    rejection = identity_rejection(identity or {})
+    if rejection:
+        await log_audit(
+            session,
+            "auth_reauth_rejected",
+            result="failure",
+            actor_identifier=(identity or {}).get("email") or user_sub,
+            details={"reason": rejection},
+            client_ip=get_client_ip(request),
+        )
+        await session.commit()
         frontend_url = get_safe_redirect_url(request)
         return RedirectResponse(url=f"{frontend_url}/reauth/complete?error=reauth_failed")
 

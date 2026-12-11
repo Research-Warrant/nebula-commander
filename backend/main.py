@@ -62,6 +62,20 @@ async def lifespan(app: FastAPI):
             "⚠️  DEBUG=true with OIDC configured - dev-token stays disabled, but debug mode has other implications (verbose logging, SQL echo) in production."
         )
 
+    if settings.oidc_issuer_url:
+        allowed = settings.effective_allowed_emails()
+        source = "OIDC_ALLOWED_EMAILS" if settings.oidc_allowed_emails else "OIDC_ADMIN_EMAILS"
+        logger.info(
+            "Sign-in: %s; default role %s.",
+            f"restricted to {len(allowed)} emails from {source}" if allowed else "no email list",
+            settings.effective_default_system_role(),
+        )
+        if settings.effective_default_system_role() == "user" and allowed and not settings.oidc_admin_emails:
+            logger.warning(
+                "Sign-in is restricted to an email list, the default role is user and "
+                "OIDC_ADMIN_EMAILS is empty: nobody is system-admin unless promoted in the database."
+            )
+
     logger.info(
         "Rate limiting is in-memory and per-process; do not run multiple backend "
         "workers/replicas without adding a shared (DB/Redis-backed) rate-limit store."

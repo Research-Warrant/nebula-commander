@@ -8,7 +8,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.oidc import require_user, UserInfo, get_current_user_optional
+from ..auth.oidc import email_allowed, require_user, UserInfo, get_current_user_optional
 from ..auth.permissions import check_network_permission
 from ..database import get_session
 from ..models import Invitation, User, Network, NetworkPermission
@@ -17,6 +17,15 @@ from ..services.email import send_invitation_email
 from ..config import settings
 
 router = APIRouter(prefix="/api/invitations", tags=["invitations"])
+
+
+def _require_invitable(email: str) -> None:
+    """An invitation can't bring in someone the sign-in email list keeps out."""
+    if settings.oidc_issuer_url and not email_allowed(email):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This email is not allowed to sign in to this instance",
+        )
 
 
 class InvitationCreate(BaseModel):
@@ -88,6 +97,7 @@ async def create_invitation(
     # Validate role
     if body.role not in ("owner", "member"):
         raise HTTPException(status_code=400, detail="Invalid role. Must be: owner or member")
+    _require_invitable(body.email)
     
     # Check if user has permission to invite users to this network
     if user.system_role != "system-admin":
@@ -499,6 +509,7 @@ async def resend_invitation_email(
     # Check if invitation is still pending
     if invitation.status != "pending":
         raise HTTPException(status_code=400, detail="Can only resend pending invitations")
+    _require_invitable(invitation.email)
     
     # Update status to sending if SMTP is enabled
     if settings.smtp_enabled:

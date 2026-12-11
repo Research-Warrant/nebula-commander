@@ -7,6 +7,8 @@ interface User {
   name?: string;
   role: string;
   system_role: string;
+  // Role everyone who signs in gets unless made admin another way (null without OIDC).
+  default_system_role?: string | null;
   two_factor_enabled?: boolean;
   require_mfa?: boolean;
   // Set while this instance is moving to another server (backend/api/move.py).
@@ -60,6 +62,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           name: response.data.name,
           role: response.data.role,
           system_role: response.data.system_role || response.data.role || 'user',
+          default_system_role: response.data.default_system_role ?? null,
           two_factor_enabled: !!response.data.two_factor_enabled,
           require_mfa: !!response.data.require_mfa,
           moving_to: response.data.moving_to ?? null,

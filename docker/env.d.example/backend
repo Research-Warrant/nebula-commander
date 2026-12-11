@@ -125,6 +125,25 @@ NEBULA_COMMANDER_OIDC_SCOPES=openid profile email
 # email (and restarting) takes effect without waiting for the session to expire.
 # NEBULA_COMMANDER_OIDC_ADMIN_EMAILS=alice@example.com,bob@example.com
 
+# Who may sign in at all (optional, comma-separated verified emails), on top of
+# OIDC_ALLOWED_DOMAINS. Checked at the callback, on raw IdP Bearer tokens, on every
+# request and at step-up reauth; invitations to other emails are refused. Left
+# unset, it falls back to OIDC_ADMIN_EMAILS: listing admins alone restricts sign-in
+# to them. "*" turns the email check off.
+# NEBULA_COMMANDER_OIDC_ALLOWED_EMAILS=alice@example.com,bob@example.com,carol@example.com
+
+# Role for everyone who signs in and isn't made admin by the claim, OIDC_ADMIN_EMAILS
+# or the Users page. Unset: system-admin while sign-in is restricted to an email
+# list, user otherwise. system-admin without an email list is refused at startup.
+# NEBULA_COMMANDER_OIDC_DEFAULT_SYSTEM_ROLE=user
+#
+# Two typical setups:
+#   Closed team, everyone admin: OIDC_ADMIN_EMAILS=<team> (nothing else needed).
+#   Open to the domain, RBAC:    OIDC_ALLOWED_EMAILS=*, OIDC_DEFAULT_SYSTEM_ROLE=user,
+#                                OIDC_ADMIN_EMAILS=<admins>, OIDC_ADMIN_FROM_DB=true.
+#   Before switching to the second one, review the stored roles on the Users page:
+#   with OIDC_ADMIN_FROM_DB they start to count.
+
 # Also honor promotions/demotions made on the Users page (re-checked per request).
 # Older versions stored the provider's admin claim in that column, so on an
 # existing install review users' roles before turning this on.
