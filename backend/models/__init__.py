@@ -24,6 +24,7 @@ from .db import (
     InstanceMove,
     UserTotp,
     UserRecoveryCode,
+    ServerRequest,
 )
 
 __all__ = [
@@ -50,4 +51,5 @@ __all__ = [
     "InstanceMove",
     "UserTotp",
     "UserRecoveryCode",
+    "ServerRequest",
 ]

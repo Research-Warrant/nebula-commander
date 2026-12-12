@@ -11,6 +11,7 @@ import {
   clearPendingMfaToken,
   getPendingMfaToken,
   getTwoFactorStatus,
+  takeLoginReturn,
   verifyTwoFactor,
 } from '../api/client';
 import { CodeInput, RecoveryCodes, TwoFactorSetupPanel } from '../components/settings/TwoFactor';
@@ -42,9 +43,7 @@ const TwoFactorLogin: React.FC = () => {
   const finish = (token: string) => {
     clearPendingMfaToken();
     setToken(token);
-    const returnUrl = localStorage.getItem('invitation_return_url');
-    if (returnUrl) localStorage.removeItem('invitation_return_url');
-    navigate(returnUrl || '/', { replace: true });
+    navigate(takeLoginReturn() || '/', { replace: true });
   };
 
   const verify = async () => {

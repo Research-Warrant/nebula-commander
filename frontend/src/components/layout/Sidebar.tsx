@@ -1,7 +1,7 @@
 /**
  * Sidebar navigation with Flowbite - Mobile responsive with hamburger menu
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Sidebar as FlowbiteSidebar } from 'flowbite-react';
 import { Link, useLocation } from 'react-router-dom';
 import {
@@ -19,11 +19,13 @@ import {
   HiArchive,
   HiShieldCheck,
   HiSwitchHorizontal,
+  HiInboxIn,
 } from 'react-icons/hi';
 import { FaGithub, FaComments } from 'react-icons/fa';
 import { AboutModal } from '../AboutModal';
 import { usePermissions } from '../../contexts/PermissionContext';
 import { useVersionCheck } from '../../hooks/useVersionCheck';
+import { listServerRequests } from '../../api/client';
 
 interface SidebarProps {
   onLogout: () => void;
@@ -35,6 +37,27 @@ export function Sidebar({ onLogout, isOpen, onClose }: SidebarProps) {
   const [showAboutModal, setShowAboutModal] = useState(false);
   const location = useLocation();
   const { isSystemAdmin, isNetworkOwner } = usePermissions();
+  // Server requests: shown only where the feature is on (the list answers 404 otherwise),
+  // with the number still waiting for an admin.
+  const [serverRequestsPending, setServerRequestsPending] = useState<number | null>(null);
+  useEffect(() => {
+    if (!isSystemAdmin) return;
+    let cancelled = false;
+    const load = () =>
+      listServerRequests()
+        .then((rows) => {
+          if (!cancelled) setServerRequestsPending(rows.filter((r) => r.status === 'pending').length);
+        })
+        .catch(() => {
+          if (!cancelled) setServerRequestsPending(null);
+        });
+    load();
+    const timer = window.setInterval(load, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isSystemAdmin]);
   const versionCheck = useVersionCheck();
 
   const handleItemClick = () => {
@@ -170,6 +193,18 @@ export function Sidebar({ onLogout, isOpen, onClose }: SidebarProps) {
                   >
                     Users
                   </FlowbiteSidebar.Item>
+                  {serverRequestsPending !== null && (
+                    <FlowbiteSidebar.Item
+                      as={Link}
+                      to="/server-requests"
+                      icon={HiInboxIn}
+                      active={location.pathname.startsWith('/server-requests')}
+                      onClick={handleItemClick}
+                      label={serverRequestsPending > 0 ? String(serverRequestsPending) : undefined}
+                    >
+                      Server requests
+                    </FlowbiteSidebar.Item>
+                  )}
                   <FlowbiteSidebar.Item
                     as={Link}
                     to="/audit"

@@ -140,12 +140,17 @@ class CertManager:
         groups: Optional[list[str]] = None,
         suggested_ip: Optional[str] = None,
         duration_days: Optional[int] = None,
+        allow_when_signing_disabled: bool = False,
     ) -> tuple[str, str]:
         """
         Sign a host certificate (betterkeys: client sends only public key).
         Returns (ip_address, cert_pem).
+
+        allow_when_signing_disabled: only for registrations an operator authorized
+        (backend/services/infra_registration.py); every other caller stays gated.
         """
-        require_signing_enabled()
+        if not allow_when_signing_disabled:
+            require_signing_enabled()
         await self.ensure_ca(network)
         duration_hours = cert_duration_hours(
             read_cert_store_file(Path(network.ca_cert_path)), duration_days

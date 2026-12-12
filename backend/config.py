@@ -114,6 +114,15 @@ class Settings(BaseSettings):
     # (for a server sharing its CA and subnet with nodes it doesn't know yet).
     signing_enabled: bool = True
 
+    # Server requests (api/server_requests.py): an admin's approval signs even with signing off.
+    # Off by default; needs the network id and the CIDR requests may use.
+    server_requests_enabled: bool = False
+    server_requests_network_id: Optional[int] = None
+    server_requests_cidr: Optional[str] = None
+    server_requests_group: str = "bunker-server"
+    server_requests_max_pending: int = 20
+    server_requests_ttl_hours: int = 24
+
     # True: dnsmasq answers every unknown name under the network's DNS domain with the
     # first node's IP (address=/<domain>/<ip>). False: unknown and deleted names get
     # NXDOMAIN; only nodes, aliases and the domain's own records resolve.
