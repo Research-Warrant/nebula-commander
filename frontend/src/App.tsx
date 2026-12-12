@@ -21,6 +21,7 @@ const Nodes = lazy(() => import("./pages/Nodes").then(m => ({ default: m.Nodes }
 const ClientDownload = lazy(() => import("./pages/ClientDownload").then(m => ({ default: m.ClientDownload })));
 const Users = lazy(() => import("./pages/Users").then(m => ({ default: m.Users })));
 const Audit = lazy(() => import("./pages/Audit").then(m => ({ default: m.Audit })));
+const ServerRequests = lazy(() => import("./pages/ServerRequests").then(m => ({ default: m.ServerRequests })));
 const Invitations = lazy(() => import("./pages/Invitations").then(m => ({ default: m.Invitations })));
 const NetworkDetail = lazy(() => import("./pages/NetworkDetail").then(m => ({ default: m.NetworkDetail })));
 const AcceptInvitation = lazy(() => import("./pages/AcceptInvitation").then(m => ({ default: m.AcceptInvitation })));
@@ -85,6 +86,8 @@ function AppContent() {
                   <Route path="/client-download" element={<ClientDownload />} />
                   <Route path="/users" element={<Users />} />
                   <Route path="/audit" element={<Audit />} />
+                  <Route path="/server-requests" element={<ServerRequests />} />
+                  <Route path="/server-requests/:requestId" element={<ServerRequests />} />
                   <Route path="/invitations" element={<Invitations />} />
                   <Route path="/reauth/complete" element={<ReauthComplete />} />
                   <Route path="/auth/reauth/complete" element={<ReauthComplete />} />

@@ -783,3 +783,57 @@ export async function downloadMoveResponder(): Promise<Blob> {
     throw new Error(await blobErrorMessage(error));
   }
 }
+
+// --- Server requests (system admins): hosts asking to be registered with their own key ---
+
+export interface ServerRequest {
+  id: number;
+  status: "pending" | "approved" | "rejected" | "expired";
+  hostname: string;
+  ip: string;
+  listen_port: number;
+  fingerprint: string;
+  source_ip: string | null;
+  created_at: string;
+  expires_at: string;
+  decided_at: string | null;
+  decided_by: string | null;
+  node_id: number | null;
+  /** The group an approval signs the certificate into. */
+  group: string;
+}
+
+export async function listServerRequests(): Promise<ServerRequest[]> {
+  return apiFetch<ServerRequest[]>("/server-requests");
+}
+
+export async function approveServerRequest(id: number): Promise<ServerRequest> {
+  return apiFetch<ServerRequest>(`/server-requests/${id}/approve`, { method: "POST" });
+}
+
+export async function rejectServerRequest(id: number): Promise<ServerRequest> {
+  return apiFetch<ServerRequest>(`/server-requests/${id}/reject`, { method: "POST" });
+}
+
+// --- Where to go after login (a deep link opened while signed out, e.g. a server request) ---
+
+const LOGIN_RETURN_KEY = "login_return_url";
+
+/** Only same-app paths: never a full URL or a protocol-relative //host. */
+function safeReturnPath(path: string | null): string | null {
+  return path && path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/login") ? path : null;
+}
+
+export function rememberLoginReturn(path: string): void {
+  const safe = safeReturnPath(path);
+  if (safe && safe !== "/") sessionStorage.setItem(LOGIN_RETURN_KEY, safe);
+}
+
+/** The invitation return URL first (existing flow), then a remembered deep link; cleared once read. */
+export function takeLoginReturn(): string | null {
+  const invitation = localStorage.getItem("invitation_return_url");
+  localStorage.removeItem("invitation_return_url");
+  const remembered = sessionStorage.getItem(LOGIN_RETURN_KEY);
+  sessionStorage.removeItem(LOGIN_RETURN_KEY);
+  return invitation || safeReturnPath(remembered);
+}

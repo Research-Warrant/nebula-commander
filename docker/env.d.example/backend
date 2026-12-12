@@ -167,6 +167,16 @@ NEBULA_COMMANDER_OIDC_SCOPES=openid profile email
 # this server doesn't know about yet.
 # NEBULA_COMMANDER_SIGNING_ENABLED=false
 
+# Server requests: a host asks to be registered with its own public key, IP and listen
+# port (POST /api/server-requests/register, no credentials, signs nothing) and a system
+# admin approves it on the "Server requests" page. Approval signs for exactly that IP,
+# in SERVER_REQUESTS_GROUP, even with SIGNING_ENABLED=false. Off by default.
+# NEBULA_COMMANDER_SERVER_REQUESTS_ENABLED=true
+# NEBULA_COMMANDER_SERVER_REQUESTS_NETWORK_ID=1
+# NEBULA_COMMANDER_SERVER_REQUESTS_CIDR=10.100.10.0/24
+# NEBULA_COMMANDER_SERVER_REQUESTS_GROUP=bunker-server
+# NEBULA_COMMANDER_SERVER_REQUESTS_MAX_PENDING=20
+
 # true (upstream default): unknown names under the DNS domain resolve to the first node.
 # false: NXDOMAIN, so typos and deleted nodes don't silently reach some node.
 # NEBULA_COMMANDER_DNS_CATCHALL_ENABLED=false

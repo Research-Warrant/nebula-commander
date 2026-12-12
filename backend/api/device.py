@@ -14,7 +14,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.oidc import require_user, require_device_token, UserInfo, create_device_token
@@ -172,8 +172,28 @@ async def enroll(
         )
         await session.commit()
         raise HTTPException(status_code=400, detail="Code expired")
-    rec.used_at = datetime.utcnow()
-    await session.flush()
+    # Claim the code in one conditional write: a revoke / re-enroll that expired it after the
+    # checks above (or a second redeem) makes this match nothing. From here on this request
+    # holds SQLite's write lock, so a later retire waits and bumps the token version after us.
+    now = datetime.utcnow()
+    claimed = await session.execute(
+        update(EnrollmentCode)
+        .where(EnrollmentCode.id == rec.id, EnrollmentCode.used_at.is_(None), EnrollmentCode.expires_at > now)
+        .values(used_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:
+        await session.rollback()
+        await log_audit(
+            session,
+            "device_enroll_failure",
+            result="failure",
+            actor_identifier="device",
+            details={"reason": "code_no_longer_valid"},
+            client_ip=client_ip,
+        )
+        await session.commit()
+        raise HTTPException(status_code=400, detail="Code expired")
     result = await session.execute(select(Node).where(Node.id == rec.node_id))
     node = result.scalar_one_or_none()
     if not node:

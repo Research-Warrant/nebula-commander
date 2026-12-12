@@ -37,9 +37,13 @@ const ACTION_OPTIONS = [
   'network_permission_removed',
   'access_grant_created',
   'access_grant_revoked',
+  'node_registered_existing',
+  'server_request_created',
+  'server_request_approved',
+  'server_request_rejected',
 ].filter(Boolean);
 
-const RESOURCE_TYPE_OPTIONS = ['', 'user', 'node', 'network', 'invitation'].filter(Boolean);
+const RESOURCE_TYPE_OPTIONS = ['', 'user', 'node', 'network', 'invitation', 'server_request'].filter(Boolean);
 
 function formatTimestamp(iso: string): string {
   try {
