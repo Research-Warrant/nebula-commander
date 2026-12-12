@@ -59,6 +59,9 @@ class Network(Base):
     invitations: Mapped[list["Invitation"]] = relationship(
         "Invitation", back_populates="network", cascade="all, delete-orphan"
     )
+    server_requests: Mapped[list["ServerRequest"]] = relationship(
+        "ServerRequest", back_populates="network", cascade="all, delete-orphan"
+    )
 
 
 class NetworkGroupFirewall(Base):
@@ -536,3 +539,37 @@ class UserRecoveryCode(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class ServerRequest(Base):
+    """A host asking to be registered with its own public key and IP
+    (backend/api/server_requests.py). Nothing is signed until a system admin approves it."""
+
+    __tablename__ = "server_requests"
+    __table_args__ = (Index("ix_server_requests_status", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    network_id: Mapped[int] = mapped_column(ForeignKey("networks.id"), nullable=False)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False)
+    ip_address: Mapped[str] = mapped_column(String(64), nullable=False)
+    listen_port: Mapped[int] = mapped_column(Integer, nullable=False)
+    public_key: Mapped[str] = mapped_column(EncryptedText(), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)  # sha256 of the raw key
+    source_ip: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)  # sha256 of the poll secret
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending, approved, rejected
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    decided_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    node_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("nodes.id", ondelete="SET NULL"), nullable=True
+    )
+    # The enrollment code this request's poll secret may read: the one issued at approval
+    # (or re-issued while the node has never used its device token). Never another code
+    # an operator creates for the node later.
+    enrollment_code_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("enrollment_codes.id", ondelete="SET NULL"), nullable=True
+    )
+
+    network: Mapped["Network"] = relationship("Network", back_populates="server_requests")

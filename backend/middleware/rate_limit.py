@@ -53,6 +53,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/api/admin/move": (120, 900),
             # Move proof: once per device per move attempt, per device token
             "/api/device/move-proof": (30, 3600),
+            # Server requests (public), per source IP: creating one is rare; the installer
+            # polls status every ~10 s (360/h) while it waits, with room for a second server
+            # behind the same NAT
+            "/api/server-requests/register": (20, 3600),
+            "/api/server-requests/status": (900, 3600),
         }
     
     async def dispatch(self, request: Request, call_next):

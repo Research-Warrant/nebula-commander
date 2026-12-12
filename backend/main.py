@@ -34,6 +34,7 @@ from .api import (
     two_factor,
     move,
     service,
+    server_requests,
 )
 from .database import AsyncSessionLocal
 from .middleware import MoveMiddleware, RateLimitMiddleware
@@ -168,6 +169,7 @@ app.include_router(two_factor.router)
 app.include_router(move.router)
 app.include_router(move.instance_router)
 app.include_router(service.router)
+app.include_router(server_requests.router)
 
 
 @app.get("/api")

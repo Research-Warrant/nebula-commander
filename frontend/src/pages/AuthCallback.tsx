@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { exchangeLoginCode, isPendingMfa, setPendingMfaToken } from '../api/client';
+import { exchangeLoginCode, isPendingMfa, setPendingMfaToken, takeLoginReturn } from '../api/client';
 
 const AuthCallback: React.FC = () => {
   const { setToken } = useAuth();
@@ -26,13 +26,7 @@ const AuthCallback: React.FC = () => {
           return;
         }
         setToken(token);
-        const returnUrl = localStorage.getItem('invitation_return_url');
-        if (returnUrl) {
-          localStorage.removeItem('invitation_return_url');
-          navigate(returnUrl, { replace: true });
-        } else {
-          navigate('/', { replace: true });
-        }
+        navigate(takeLoginReturn() || '/', { replace: true });
       })
       .catch(() => {
         navigate('/login?error=no_token', { replace: true });

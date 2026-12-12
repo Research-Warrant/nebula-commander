@@ -859,7 +859,9 @@ async def _retire_node_certificate(
     - the overlay IP is quarantined until that certificate expires instead of freed,
       so a revoked device can't collide with a new owner of the address. Only this
       node may reclaim it early (reclaimable_by_node), e.g. when re-enrolling;
-    - certificate rows are marked revoked and the host cert/key files removed.
+    - certificate rows are marked revoked and the host cert/key files removed;
+    - unused enrollment codes expire now, so a code handed out earlier can't enroll the
+      node again (a re-enroll issues a new one afterwards).
     """
     not_after = await block_host_cert_file(session, node.network_id, node.hostname, reason, node_id=node.id)
     if not_after is None:
@@ -886,6 +888,12 @@ async def _retire_node_certificate(
             path_fn(node.network_id, node.hostname).unlink(missing_ok=True)
         except (OSError, ValueError):
             pass
+    now = datetime.utcnow()
+    await session.execute(
+        update(EnrollmentCode)
+        .where(EnrollmentCode.node_id == node.id, EnrollmentCode.used_at.is_(None), EnrollmentCode.expires_at > now)
+        .values(expires_at=now)
+    )
     node.ip_address = None
     node.public_key = None
     node.device_token_version = (node.device_token_version or 1) + 1
