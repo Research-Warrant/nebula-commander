@@ -19,10 +19,10 @@ from ..auth import oidc as oidc_auth
 from ..auth.oidc import (
     UserInfo,
     get_current_user_optional,
-    identity_rejection,
     is_true_claim,
     require_user,
     resolve_system_role,
+    sign_in_rejection,
 )
 from ..auth.reauth import create_reauth_challenge, mark_reauth_completed, create_reauth_token
 from ..database import get_session
@@ -371,8 +371,8 @@ async def callback(request: Request, session: AsyncSession = Depends(get_session
         oidc_sub = user_info.get("sub")
         email = user_info.get("email") or user_info.get("preferred_username") or "unknown"
 
-        # Domain and email allowlists, before any user row is created.
-        rejection = identity_rejection(user_info)
+        # Domain and email allowlists (or an invitation), before any user row is created.
+        rejection = await sign_in_rejection(session, user_info)
         if rejection:
             await log_audit(
                 session,
@@ -715,7 +715,7 @@ async def reauth_callback(request: Request, session: AsyncSession = Depends(get_
 
     # The login's sign-in rules again: someone taken off the domain or email list can't
     # step up with a session minted before.
-    rejection = identity_rejection(identity or {})
+    rejection = await sign_in_rejection(session, identity or {})
     if rejection:
         await log_audit(
             session,

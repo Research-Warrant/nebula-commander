@@ -83,7 +83,7 @@ const Login: React.FC = () => {
                 : error === 'domain_not_allowed'
                   ? 'This account is not allowed to sign in. Use your organization account.'
                   : error === 'email_not_allowed'
-                    ? 'This account is not on the list of people allowed to sign in. Ask an administrator for access.'
+                    ? 'This account has no access to this instance. Ask an administrator for an invitation.'
                     : 'An error occurred during login.'}
             </p>
           </div>
