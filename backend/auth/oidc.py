@@ -14,13 +14,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwk, jwt
 from pydantic import BaseModel
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from .device_throttle import rejected_device_tokens
 from ..database import get_session
-from ..models.db import LegacyDeviceKey, Node, User
+from ..models.db import Invitation, LegacyDeviceKey, NetworkPermission, Node, User
 from ..services.encryption import decrypt_to_str
 from .service_principal import is_service_subject
 
@@ -111,6 +111,35 @@ def identity_rejection(claims: dict) -> Optional[str]:
     return None
 
 
+async def invited(session: AsyncSession, email: Optional[str]) -> bool:
+    """A pending, unexpired invitation for this email, or a network membership (what
+    accepting one creates)."""
+    if not email:
+        return False
+    email = email.strip().lower()
+    pending = select(Invitation.id).where(
+        func.lower(Invitation.email) == email,
+        Invitation.status == "pending",
+        Invitation.expires_at > datetime.utcnow(),
+    )
+    member = select(NetworkPermission.id).join(User, NetworkPermission.user_id == User.id).where(
+        func.lower(User.email) == email
+    )
+    return (await session.scalar(pending.limit(1))) is not None or (
+        await session.scalar(member.limit(1))
+    ) is not None
+
+
+async def sign_in_rejection(session: AsyncSession, claims: dict) -> Optional[str]:
+    """identity_rejection, where an invitation (see invited) stands in for the email list
+    for an account in oidc_allowed_domains. Without a domain list it never does: an
+    invitation must not admit an outside account."""
+    reason = identity_rejection(claims)
+    if reason == "email_not_allowed" and settings.oidc_allowed_domains and await invited(session, claims.get("email")):
+        return None
+    return reason
+
+
 def resolve_system_role(email: Optional[str], email_verified, claim_role: str, db_role: Optional[str]) -> str:
     """system-admin from the provider's role claim, a verified email in oidc_admin_emails,
     or (with oidc_admin_from_db) the role an admin set on the Users page; otherwise the
@@ -124,13 +153,14 @@ def resolve_system_role(email: Optional[str], email_verified, claim_role: str, d
     return settings.effective_default_system_role()
 
 
-def effective_role_for_row(email: Optional[str], db_role: Optional[str]) -> str:
+async def effective_role_for_row(session: AsyncSession, email: Optional[str], db_role: Optional[str]) -> str:
     """The role a stored user gets on sign-in, for the Users page: "no-access" when the
-    email list keeps them out. Stored emails come from a verified login; the provider's
+    email list keeps them out and no invitation lets them in (sign_in_rejection). Stored
+    emails come from a verified login that passed oidc_allowed_domains; the provider's
     role claim isn't stored, so an admin by claim alone shows as the default role."""
     if not settings.oidc_issuer_url:
         return db_role or "user"
-    if not email_allowed(email):
+    if not email_allowed(email) and not (settings.oidc_allowed_domains and await invited(session, email)):
         return "no-access"
     return resolve_system_role(email, True, "user", db_role)
 
@@ -178,7 +208,7 @@ class UserInfo(BaseModel):
     stored_role: str = "user"
 
 
-def _user_payload(credentials: Optional[HTTPAuthorizationCredentials]) -> Optional[dict]:
+async def _user_payload(credentials: Optional[HTTPAuthorizationCredentials], session: AsyncSession) -> Optional[dict]:
     """A decoded token that may stand for a user: not a device token (sub=device), not a
     step-up reauth token."""
     if not credentials or not credentials.credentials:
@@ -191,8 +221,9 @@ def _user_payload(credentials: Optional[HTTPAuthorizationCredentials]) -> Option
         return None
     if settings.oidc_issuer_url:
         # Raw IdP tokens skip /api/auth/callback, and sessions minted before the
-        # allowlist was turned on carry no `hd`: check every user token here.
-        reason = identity_rejection(payload)
+        # allowlist was turned on carry no `hd`: check every user token here. Per request,
+        # so a revoked invitation or removed membership applies before the JWT expires.
+        reason = await sign_in_rejection(session, payload)
         if reason:
             logger.warning("Rejected token for %s: %s", payload.get("email") or payload.get("sub"), reason)
             return None
@@ -223,7 +254,7 @@ async def get_current_user_optional(
     """
     from . import mfa
 
-    payload = _user_payload(credentials)
+    payload = await _user_payload(credentials, session)
     if payload is None:
         return None
     state = payload.get("mfa") or "none"
@@ -252,10 +283,11 @@ async def get_login_in_progress(
     credentials: Annotated[
         Optional[HTTPAuthorizationCredentials], Depends(security)
     ] = None,
+    session: AsyncSession = Depends(get_session),
 ) -> tuple[UserInfo, str, dict]:
     """Dependency for /api/auth/2fa/*: any user token, pending ones included. Returns
     (user, mfa state, claims); the endpoints decide what each state may do."""
-    payload = _user_payload(credentials)
+    payload = await _user_payload(credentials, session)
     if payload is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

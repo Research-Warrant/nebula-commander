@@ -20,8 +20,18 @@ router = APIRouter(prefix="/api/invitations", tags=["invitations"])
 
 
 def _require_invitable(email: str) -> None:
-    """An invitation can't bring in someone the sign-in email list keeps out."""
-    if settings.oidc_issuer_url and not email_allowed(email):
+    """An invitation can't bring in someone sign-in keeps out. With oidc_allowed_domains,
+    an invitation is what lets an org account in (oidc.sign_in_rejection), so any address
+    in those domains may be invited; without one, the sign-in email list still decides."""
+    if not settings.oidc_issuer_url:
+        return
+    if settings.oidc_allowed_domains:
+        if email.rsplit("@", 1)[-1].lower() not in settings.oidc_allowed_domains:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This email is outside your organization",
+            )
+    elif not email_allowed(email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This email is not allowed to sign in to this instance",

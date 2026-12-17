@@ -1,8 +1,10 @@
-"""Sign-in email allowlist and default system role.
+"""Sign-in email allowlist, invitations, and default system role.
 
 Only OIDC_ADMIN_EMAILS is set, so it doubles as the sign-in allowlist and everyone
-who gets in is system-admin by default."""
+who gets in is system-admin by default. An org account (OIDC_ALLOWED_DOMAINS) off the
+list gets in with a pending invitation or a network membership."""
 import time
+from datetime import datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -18,7 +20,7 @@ from backend.api import users as users_api
 from backend.auth import mfa, oidc
 from backend.config import Settings, settings
 from backend.database import get_session
-from backend.models import Base, Network, User
+from backend.models import Base, Invitation, Network, NetworkPermission, User
 
 from .test_google_workspace_login import (
     ADMIN,
@@ -329,25 +331,141 @@ async def _network(api) -> int:
 
 
 @pytest.mark.asyncio
-async def test_invitation_outside_the_list_is_refused(api):
+async def test_invitation_outside_the_org_is_refused(api):
     _, token = await login(api)
     network_id = await _network(api)
-    r = await api.post("/api/invitations", json={"email": CAROL, "network_id": network_id}, headers=bearer(token))
+    r = await api.post("/api/invitations", json={"email": "bob@other.org", "network_id": network_id}, headers=bearer(token))
     assert r.status_code == 400
-    assert "not allowed to sign in" in r.json()["detail"]
-    r = await api.post("/api/invitations", json={"email": ADMIN, "network_id": network_id}, headers=bearer(token))
+    assert "outside your organization" in r.json()["detail"]
+    r = await api.post("/api/invitations", json={"email": CAROL, "network_id": network_id}, headers=bearer(token))
     assert r.status_code == 200, r.text
 
 
 @pytest.mark.asyncio
-async def test_resend_to_an_email_taken_off_the_list_is_refused(api, monkeypatch):
+async def test_invitation_without_a_domain_list_still_follows_the_email_list(api, monkeypatch):
+    monkeypatch.setattr(settings, "oidc_allowed_domains", [])
+    _, token = await login(api, hd=None)
+    network_id = await _network(api)
+    r = await api.post("/api/invitations", json={"email": CAROL, "network_id": network_id}, headers=bearer(token))
+    assert r.status_code == 400
+    assert "not allowed to sign in" in r.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_resend_to_an_email_outside_the_org_is_refused(api, monkeypatch):
     _, token = await login(api)
     network_id = await _network(api)
-    r = await api.post("/api/invitations", json={"email": ADMIN, "network_id": network_id}, headers=bearer(token))
+    monkeypatch.setattr(settings, "oidc_allowed_domains", [DOMAIN, "other.org"])
+    r = await api.post("/api/invitations", json={"email": "bob@other.org", "network_id": network_id}, headers=bearer(token))
     invitation_id = r.json()["id"]
-    monkeypatch.setattr(settings, "oidc_allowed_emails", [ALICE])
+    monkeypatch.setattr(settings, "oidc_allowed_domains", [DOMAIN])
     r = await api.post(f"/api/invitations/{invitation_id}/resend", headers=bearer(token))
     assert r.status_code == 400
+
+
+# --- Sign-in by invitation --------------------------------------------------------------
+
+async def _invite(api, admin_token: str, email: str = CAROL) -> dict:
+    r = await api.post("/api/invitations", json={"email": email, "network_id": await _network(api)}, headers=bearer(admin_token))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _insert_invitation(api, email: str, **overrides) -> None:
+    """For invitations the API won't create (outside the org, already expired)."""
+    async with api.sessions() as s:
+        inviter = (await s.execute(select(User).where(User.email == ALICE))).scalar_one()
+        net = Network(name=f"net-{email}", subnet_cidr="10.98.0.0/16")
+        s.add(net)
+        await s.flush()
+        s.add(Invitation(**{
+            "email": email, "network_id": net.id, "invited_by_user_id": inviter.id, "token": f"tok-{email}",
+            "role": "member", "status": "pending", "expires_at": datetime.utcnow() + timedelta(days=7), **overrides,
+        }))
+        await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_invited_org_account_signs_in_as_admin_before_and_after_accepting(api):
+    _, alice = await login(api)
+    invitation = await _invite(api, alice, email=CAROL.upper())  # matched case-insensitively
+    _, carol = await login(api, sub="carol-sub", email=CAROL)
+    assert carol
+    assert (await me(api, carol))["system_role"] == "system-admin"
+
+    r = await api.post(f"/api/invitations/{invitation['token']}/accept", headers=bearer(carol))
+    assert r.status_code == 200, r.text
+    _, carol = await login(api, sub="carol-sub", email=CAROL)
+    assert carol
+    assert (await me(api, carol))["system_role"] == "system-admin"
+    body = {u["email"]: u for u in (await api.get("/api/users", headers=bearer(alice))).json()}
+    assert body[CAROL]["effective_role"] == "system-admin"
+
+
+@pytest.mark.asyncio
+async def test_invited_account_outside_the_org_is_rejected(api):
+    await login(api)
+    await _insert_invitation(api, "bob@other.org")
+    location, token = await login(api, sub="bob-sub", email="bob@other.org", hd="other.org")
+    assert token is None
+    assert location.endswith("/login?error=domain_not_allowed")
+    # A personal account (no `hd`) with an invitation for its address doesn't pass either.
+    await _insert_invitation(api, f"dave@{DOMAIN}")
+    location, token = await login(api, sub="dave-sub", email=f"dave@{DOMAIN}", hd=None)
+    assert token is None
+
+
+@pytest.mark.asyncio
+async def test_invitation_does_not_admit_without_a_domain_list(api, monkeypatch):
+    await login(api)
+    await _insert_invitation(api, CAROL)
+    monkeypatch.setattr(settings, "oidc_allowed_domains", [])
+    location, token = await login(api, sub="carol-sub", email=CAROL, hd=None)
+    assert token is None
+    assert location.endswith("/login?error=email_not_allowed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "overrides",
+    [{"expires_at": datetime.utcnow() - timedelta(minutes=1)}, {"status": "revoked"}, {"status": "expired"}],
+)
+async def test_expired_or_revoked_invitation_does_not_admit(api, overrides):
+    await login(api)
+    await _insert_invitation(api, CAROL, **overrides)
+    location, token = await login(api, sub="carol-sub", email=CAROL)
+    assert token is None
+    assert location.endswith("/login?error=email_not_allowed")
+
+
+@pytest.mark.asyncio
+async def test_revoking_the_invitation_blocks_the_next_request(api):
+    _, alice = await login(api)
+    invitation = await _invite(api, alice)
+    _, carol = await login(api, sub="carol-sub", email=CAROL)
+    assert (await me(api, carol))["authenticated"] is True
+    r = await api.delete(f"/api/invitations/{invitation['id']}", headers=bearer(alice))
+    assert r.status_code == 204, r.text
+    assert (await me(api, carol))["authenticated"] is False
+    location, token = await login(api, sub="carol-sub", email=CAROL)
+    assert token is None
+
+
+@pytest.mark.asyncio
+async def test_removing_the_membership_blocks_the_next_request(api):
+    _, alice = await login(api)
+    invitation = await _invite(api, alice)
+    _, carol = await login(api, sub="carol-sub", email=CAROL)
+    r = await api.post(f"/api/invitations/{invitation['token']}/accept", headers=bearer(carol))
+    assert r.status_code == 200, r.text
+    assert (await me(api, carol))["authenticated"] is True
+    async with api.sessions() as s:
+        perm = (await s.execute(select(NetworkPermission))).scalar_one()
+        await s.delete(perm)
+        await s.commit()
+    assert (await me(api, carol))["authenticated"] is False
+    body = {u["email"]: u for u in (await api.get("/api/users", headers=bearer(alice))).json()}
+    assert body[CAROL]["effective_role"] == "no-access"
 
 
 @pytest.mark.asyncio
